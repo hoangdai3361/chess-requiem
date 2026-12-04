@@ -1,0 +1,8 @@
+{
+  "name": "Chess Requiem",
+  "description": "Chess.com-styled dark chess arena featuring Buffed & Requiem pieces, Anime crossover heroes with active skills, Stockfish 19 engine, Custom Board Designer, and Post-Match Game Review.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

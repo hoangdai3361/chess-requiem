@@ -1,0 +1,251 @@
+export type Color = 'w' | 'b';
+
+export type PieceType = 'p' | 'n' | 'b' | 'r' | 'q' | 'k';
+
+export type PieceTier = 'standard' | 'buffed' | 'requiem' | 'anime';
+
+export type AnimeHeroId = 'gojo' | 'sukuna' | 'saitama' | 'dio';
+
+export type SkillId =
+  | 'shield_bash'
+  | 'warp_strike'
+  | 'return_to_zero'
+  | 'hollow_purple'
+  | 'unlimited_void'
+  | 'cleave'
+  | 'malevolent_shrine'
+  | 'serious_punch'
+  | 'serious_table_flip'
+  | 'za_warudo'
+  | 'road_roller';
+
+export type GameModeId =
+  | 'classic'
+  | 'requiem_vs_standard'
+  | 'buffed_opponent'
+  | 'requiem_opponent'
+  | 'nine_extra'
+  | 'requiem_chaos'
+  | 'gojo_vs_sukuna'
+  | 'anime_squad'
+  | 'custom';
+
+export type BoardSkinId =
+  | 'green'
+  | 'walnut'
+  | 'icy_sea'
+  | 'tournament'
+  | 'newspaper'
+  | 'marble'
+  | 'midnight_neon'
+  | 'purple_requiem';
+
+export type PieceSkinId =
+  | 'neo'
+  | 'classic'
+  | 'alpha'
+  | 'wood'
+  | 'glass'
+  | 'pixel';
+
+export interface Piece {
+  id: string;
+  color: Color;
+  type: PieceType;
+  tier: PieceTier;
+  heroId?: AnimeHeroId;
+  row: number; // 0 = rank 8, 7 = rank 1
+  col: number; // 0 = file a, 7 = file h
+  hasMoved: boolean;
+  cooldowns: Partial<Record<SkillId | 'knight_hop' | 'king_dash', number>>;
+  usedOnce: Partial<Record<SkillId, boolean>>;
+  infinityBrokenTurns?: number;
+  stunnedTurns?: number;
+}
+
+export interface ActiveZone {
+  id: string;
+  type: 'unlimited_void' | 'malevolent_shrine';
+  owner: Color;
+  sourcePieceId: string;
+  centerRow: number;
+  centerCol: number;
+  radius: number; // Chebyshev radius (2 => 5x5; 8 => full board)
+  remainingEnemyTurns: number;
+}
+
+export interface CastlingRights {
+  wK: boolean;
+  wQ: boolean;
+  bK: boolean;
+  bQ: boolean;
+}
+
+export interface GameState {
+  pieces: Piece[];
+  turn: Color;
+  castling: CastlingRights;
+  enPassantTarget: { row: number; col: number } | null;
+  halfmoveClock: number;
+  fullmoveNumber: number;
+  activeZones: ActiveZone[];
+  extraTurnsRemaining: number; // Used by DIO's ZA WARUDO!
+  timeStopOwner: Color | null;
+  positionCounts: Record<string, number>;
+  status: 'playing' | 'checkmate' | 'stalemate' | 'draw_repetition' | 'draw_fifty' | 'resigned' | 'timeout' | 'king_captured';
+  winner: Color | 'draw' | null;
+  inCheck: Color | null;
+  lastMove?: {
+    fromRow: number;
+    fromCol: number;
+    toRow: number;
+    toCol: number;
+    skillId?: SkillId;
+  };
+}
+
+export interface ChessMove {
+  pieceId: string;
+  fromRow: number;
+  fromCol: number;
+  toRow: number;
+  toCol: number;
+  promotion?: PieceType;
+  isCastle?: 'kingside' | 'queenside';
+  isEnPassant?: boolean;
+  isKnightHop?: boolean; // Buffed Queen knight hop
+  isKingDash?: boolean; // Buffed King 2-square dash
+  skillId?: SkillId;
+  skillDirection?: { dr: number; dc: number }; // For Hollow Purple / Serious Punch
+  targetPieceId?: string; // For Warp Strike / Cleave / Shield Bash
+  isPassTurn?: boolean; // When stunned by Unlimited Void and King cannot move safely or player passes
+}
+
+export interface SkillDefinition {
+  id: SkillId;
+  name: string;
+  shortName: string;
+  cooldown: number;
+  oncePerGame?: boolean;
+  targeting: 'instant' | 'direction_8' | 'direction_4' | 'enemy_within_2' | 'area_3x3' | 'area_2x2' | 'friendly_non_king' | 'adjacent_enemy_push';
+  description: string;
+  accentColor: string;
+}
+
+export interface HistorySnapshot {
+  ply: number;
+  san: string;
+  uci?: string;
+  mover: Color;
+  move: ChessMove;
+  stateBefore: GameState;
+  stateAfter: GameState;
+  capturedPieces: Piece[];
+  evalCpBefore?: number;
+  evalCpAfter?: number;
+}
+
+export interface EvalScore {
+  type: 'cp' | 'mate';
+  value: number; // Always from White's perspective (+ = White better, - = Black better)
+  depth: number;
+  bestMoveUci?: string;
+  source: 'stockfish19' | 'stockfish19_hybrid' | 'variant_ai';
+}
+
+export type MoveClassification =
+  | 'brilliant'
+  | 'great'
+  | 'best'
+  | 'excellent'
+  | 'good'
+  | 'inaccuracy'
+  | 'mistake'
+  | 'blunder';
+
+export interface AnalyzedMove {
+  ply: number;
+  moveNumber: number;
+  mover: Color;
+  san: string;
+  uci?: string;
+  evalBefore: EvalScore;
+  evalAfter: EvalScore;
+  bestMoveUci?: string;
+  cpLoss: number;
+  classification: MoveClassification;
+}
+
+export interface GameReviewReport {
+  whiteAccuracy: number;
+  blackAccuracy: number;
+  whiteEstimatedElo: number;
+  blackEstimatedElo: number;
+  whiteCounts: Record<MoveClassification, number>;
+  blackCounts: Record<MoveClassification, number>;
+  moves: AnalyzedMove[];
+}
+
+export interface VfxOverlay {
+  id: string;
+  kind:
+    | 'hollow_purple'
+    | 'unlimited_void'
+    | 'malevolent_shrine'
+    | 'cleave'
+    | 'serious_punch'
+    | 'table_flip'
+    | 'za_warudo'
+    | 'road_roller'
+    | 'return_to_zero'
+    | 'shockwave'
+    | 'shield_bash'
+    | 'warp_strike'
+    | 'capture_burst';
+  originRow: number;
+  originCol: number;
+  targetRow?: number;
+  targetCol?: number;
+  direction?: { dr: number; dc: number };
+  squares?: Array<{ row: number; col: number }>;
+  label?: string;
+}
+
+export interface BoardAnnotationArrow {
+  fromRow: number;
+  fromCol: number;
+  toRow: number;
+  toCol: number;
+  color: string;
+}
+
+export interface CustomPreset {
+  id: string;
+  name: string;
+  createdAt: number;
+  turn: Color;
+  pieces: Array<{
+    color: Color;
+    type: PieceType;
+    tier: PieceTier;
+    heroId?: AnimeHeroId;
+    row: number;
+    col: number;
+  }>;
+}
+
+export interface NineExtraConfig {
+  recipient: Color; // 'b' = opponent gets 9 extra, 'w' = player gets 9 extra
+  pieceTypes: PieceType[]; // 9 pieces deployed on ranks 6-5 (or 3-4 for White)
+}
+
+export interface MatchSettings {
+  mode: GameModeId;
+  playerColor: Color;
+  elo: number;
+  timeControlSeconds: number; // 0 = unlimited, 180 = 3min, 300 = 5min, 600 = 10min
+  incrementSeconds: number;
+  vsHuman: boolean;
+  flipSides: boolean;
+  nineExtra: NineExtraConfig;
+}
