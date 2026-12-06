@@ -19,6 +19,8 @@ interface BoardEditorProps {
   onSelectBrush: (b: EditorBrush) => void;
   editorTurn: Color;
   onChangeEditorTurn: (c: Color) => void;
+  playerColor: Color;
+  onChangePlayerColor: (c: Color) => void;
   elo: number;
   onChangeElo: (e: number) => void;
   pieceSkin: PieceSkinId;
@@ -35,26 +37,31 @@ interface BoardEditorProps {
 const STANDARD_TYPES: PieceType[] = ['k', 'q', 'r', 'b', 'n', 'p'];
 const ANIME_HEROES: AnimeHeroId[] = ['gojo', 'sukuna', 'saitama', 'dio'];
 
-export const BoardEditor: React.FC<BoardEditorProps> = ({
+interface PiecePaletteControlsProps {
+  brush: EditorBrush;
+  onSelectBrush: (b: EditorBrush) => void;
+  editorTurn: Color;
+  onChangeEditorTurn: (c: Color) => void;
+  pieceSkin: PieceSkinId;
+  onClearBoard: () => void;
+  onDefaultSetup: () => void;
+  onMirrorArmy: () => void;
+  defaultLabel?: string;
+}
+
+export const PiecePaletteControls: React.FC<PiecePaletteControlsProps> = ({
   brush,
   onSelectBrush,
   editorTurn,
   onChangeEditorTurn,
-  elo,
-  onChangeElo,
   pieceSkin,
-  presets,
   onClearBoard,
   onDefaultSetup,
   onMirrorArmy,
-  onPlayPosition,
-  onSavePreset,
-  onLoadPreset,
-  onDeletePreset,
+  defaultLabel = 'Default Setup',
 }) => {
   const [paletteColor, setPaletteColor] = useState<Color>('w');
   const [paletteTier, setPaletteTier] = useState<PieceTier>('standard');
-  const [presetName, setPresetName] = useState('');
 
   const isSelected = (type: PieceType, heroId?: AnimeHeroId) => {
     if (brush.kind !== 'piece') return false;
@@ -70,14 +77,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
   };
 
   return (
-    <div className="space-y-4 p-4">
-      <div>
-        <h3 className="text-sm font-bold text-[#f1f1f1]">Custom Board Designer</h3>
-        <p className="mt-0.5 text-xs text-[#9e9b96]">
-          Click squares to place pieces, drag to move, or right-click any square to delete.
-        </p>
-      </div>
-
+    <div className="space-y-3">
       {/* Color & Tier Controls */}
       <div className="space-y-2">
         <div className="grid grid-cols-2 gap-1.5 rounded-[5px] bg-[#211f1c] p-1">
@@ -232,7 +232,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
           className="flex items-center justify-center gap-1.5 rounded-[5px] border border-white/8 bg-[#211f1c] py-2 text-xs font-bold text-[#d6d3cd] hover:bg-[#2f2c28]"
         >
           <RotateCcw className="h-3.5 w-3.5" />
-          Default Setup
+          {defaultLabel}
         </button>
         <button
           type="button"
@@ -244,25 +244,100 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
         </button>
       </div>
 
-      {/* Turn & Elo */}
+      {/* Side to Move */}
+      <div className="flex items-center justify-between rounded-[6px] border border-white/8 bg-[#211f1c] px-3 py-2 text-xs">
+        <span className="font-semibold text-[#b8b5b0]">Side to Move</span>
+        <div className="flex gap-1">
+          <button
+            type="button"
+            onClick={() => onChangeEditorTurn('w')}
+            className={`rounded px-2.5 py-1 text-xs font-bold ${
+              editorTurn === 'w' ? 'bg-[#f1f1f1] text-[#211f1c]' : 'bg-[#302e2b] text-[#9e9b96]'
+            }`}
+          >
+            White
+          </button>
+          <button
+            type="button"
+            onClick={() => onChangeEditorTurn('b')}
+            className={`rounded px-2.5 py-1 text-xs font-bold ${
+              editorTurn === 'b' ? 'bg-[#46433e] text-white' : 'bg-[#302e2b] text-[#9e9b96]'
+            }`}
+          >
+            Black
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export const BoardEditor: React.FC<BoardEditorProps> = ({
+  brush,
+  onSelectBrush,
+  editorTurn,
+  onChangeEditorTurn,
+  playerColor,
+  onChangePlayerColor,
+  elo,
+  onChangeElo,
+  pieceSkin,
+  presets,
+  onClearBoard,
+  onDefaultSetup,
+  onMirrorArmy,
+  onPlayPosition,
+  onSavePreset,
+  onLoadPreset,
+  onDeletePreset,
+}) => {
+  const [presetName, setPresetName] = useState('');
+
+  return (
+    <div className="space-y-4 p-4">
+      <div>
+        <h3 className="text-sm font-bold text-[#f1f1f1]">Custom Board Designer</h3>
+        <p className="mt-0.5 text-xs text-[#9e9b96]">
+          Click squares to place pieces, drag to move, or right-click any square to delete.
+        </p>
+      </div>
+
+      <PiecePaletteControls
+        brush={brush}
+        onSelectBrush={onSelectBrush}
+        editorTurn={editorTurn}
+        onChangeEditorTurn={onChangeEditorTurn}
+        pieceSkin={pieceSkin}
+        onClearBoard={onClearBoard}
+        onDefaultSetup={onDefaultSetup}
+        onMirrorArmy={onMirrorArmy}
+      />
+
+      {/* Play As & Opponent Elo */}
       <div className="space-y-2.5 rounded-[6px] border border-white/8 bg-[#211f1c] p-3">
         <div className="flex items-center justify-between text-xs">
-          <span className="font-semibold text-[#b8b5b0]">Side to Move</span>
+          <span className="font-semibold text-[#b8b5b0]">Play As</span>
           <div className="flex gap-1">
             <button
               type="button"
-              onClick={() => onChangeEditorTurn('w')}
+              aria-label="Play Custom Position as White"
+              onClick={() => onChangePlayerColor('w')}
               className={`rounded px-2.5 py-1 text-xs font-bold ${
-                editorTurn === 'w' ? 'bg-[#f1f1f1] text-[#211f1c]' : 'bg-[#302e2b] text-[#9e9b96]'
+                playerColor === 'w'
+                  ? 'bg-[#f1f1f1] text-[#211f1c]'
+                  : 'bg-[#302e2b] text-[#9e9b96]'
               }`}
             >
               White
             </button>
             <button
               type="button"
-              onClick={() => onChangeEditorTurn('b')}
+              aria-label="Play Custom Position as Black"
+              onClick={() => onChangePlayerColor('b')}
               className={`rounded px-2.5 py-1 text-xs font-bold ${
-                editorTurn === 'b' ? 'bg-[#46433e] text-white' : 'bg-[#302e2b] text-[#9e9b96]'
+                playerColor === 'b'
+                  ? 'bg-[#46433e] text-white'
+                  : 'bg-[#302e2b] text-[#9e9b96]'
               }`}
             >
               Black
@@ -274,7 +349,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
           <div className="flex items-center justify-between text-xs">
             <span className="font-semibold text-[#b8b5b0]">Opponent Elo</span>
             <span className="font-mono-tabular font-bold text-[#81b64c]">
-              {elo >= 3200 ? '3200 Max' : elo}
+              {elo >= 3200 ? '3200 Elo' : elo}
             </span>
           </div>
           <input

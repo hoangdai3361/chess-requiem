@@ -522,6 +522,61 @@ const PlinthBase: React.FC<{
   );
 };
 
+export const ANIME_HERO_SPRITE_URLS: Record<AnimeHeroId, string> = {
+  gojo: '/assets/aistudio/gojo.png',
+  sukuna: '/assets/aistudio/sukuna.png',
+  saitama: '/assets/aistudio/saitama.png',
+  dio: '/assets/aistudio/dio.png',
+};
+
+const AnimeHeroSprite: React.FC<{
+  heroId: AnimeHeroId;
+  color: Color;
+  className?: string;
+}> = ({ heroId, color, className = 'w-full h-full' }) => {
+  const [failed, setFailed] = React.useState(false);
+
+  React.useEffect(() => {
+    setFailed(false);
+  }, [heroId]);
+
+  if (failed) {
+    return (
+      <div className={`relative ${className}`}>
+        <AnimeHeroSvg heroId={heroId} color={color} />
+      </div>
+    );
+  }
+
+  const meta = ANIME_HERO_META[heroId];
+  const isWhite = color === 'w';
+
+  return (
+    <div
+      className={`pointer-events-none relative flex items-end justify-center pt-[2%] pb-[2%] select-none ${className}`}
+    >
+      <img
+        src={ANIME_HERO_SPRITE_URLS[heroId]}
+        alt={meta.name}
+        draggable={false}
+        onError={() => setFailed(true)}
+        className="pointer-events-none h-[96%] w-[96%] object-contain object-bottom drop-shadow-[0_2px_3px_rgba(0,0,0,0.48)] select-none"
+      />
+      <span
+        className="pointer-events-none absolute top-[3%] left-[3%] flex h-[22%] w-[22%] min-h-[14px] min-w-[14px] items-center justify-center rounded-full text-[9px] leading-none font-extrabold shadow-sm"
+        style={{
+          backgroundColor: isWhite ? '#f8fafc' : '#18181b',
+          color: isWhite ? '#111827' : '#f8fafc',
+          border: `1.5px solid ${meta.ringColor}`,
+        }}
+        aria-hidden="true"
+      >
+        {isWhite ? 'W' : 'B'}
+      </span>
+    </div>
+  );
+};
+
 export const ChessPieceSvg: React.FC<{
   piece: Pick<Piece, 'type' | 'color' | 'tier' | 'heroId'>;
   skin: PieceSkinId;
@@ -530,11 +585,7 @@ export const ChessPieceSvg: React.FC<{
   const rawId = React.useId().replace(/:/g, '');
 
   if (piece.tier === 'anime' && piece.heroId) {
-    return (
-      <div className={`relative ${className}`}>
-        <AnimeHeroSvg heroId={piece.heroId} color={piece.color} />
-      </div>
-    );
+    return <AnimeHeroSprite heroId={piece.heroId} color={piece.color} className={className} />;
   }
 
   const pal = getSkinPalette(skin, piece.color);

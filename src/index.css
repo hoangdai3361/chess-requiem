@@ -73,10 +73,84 @@
   z-index: 60 !important;
 }
 
+.piece-sprite.piece-instant-teleport {
+  transition: none !important;
+}
+
+@keyframes pieceCapturedFade {
+  0% {
+    opacity: 1;
+  }
+  55% {
+    opacity: 0.92;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
 .piece-sprite.piece-captured-fade {
-  opacity: 0;
   transform-origin: center;
-  transition: opacity 220ms ease-out;
+  animation: pieceCapturedFade 250ms ease-out forwards;
+}
+
+.piece-sprite.piece-vaporize-delayed {
+  animation: pieceDelayedVaporize 3100ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.piece-sprite.piece-tableflip-fling {
+  transition: transform 640ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease;
+  z-index: 55 !important;
+}
+
+@keyframes pieceTfTremble {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  20% {
+    transform: translate3d(-2.5px, 1.5px, 0) rotate(-3deg);
+  }
+  40% {
+    transform: translate3d(2.5px, -2px, 0) rotate(3deg);
+  }
+  60% {
+    transform: translate3d(-3px, -1.5px, 0) rotate(-3.5deg);
+  }
+  80% {
+    transform: translate3d(3px, 1.5px, 0) rotate(3.5deg);
+  }
+}
+
+@keyframes pieceTfAirborne {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1) rotate(0deg);
+    filter: none;
+  }
+  28% {
+    transform: translate3d(0, -48%, 0) scale(1.26) rotate(-18deg);
+    filter: drop-shadow(0 18px 10px rgba(0, 0, 0, 0.55));
+  }
+  62% {
+    transform: translate3d(0, -32%, 0) scale(1.16) rotate(14deg);
+    filter: drop-shadow(0 14px 8px rgba(0, 0, 0, 0.45));
+  }
+  88% {
+    transform: translate3d(0, 4%, 0) scale(0.96) rotate(-4deg);
+    filter: drop-shadow(0 4px 4px rgba(0, 0, 0, 0.35));
+  }
+  100% {
+    transform: translate3d(0, 0, 0) scale(1) rotate(0deg);
+    filter: none;
+  }
+}
+
+.piece-tf-tremble {
+  animation: pieceTfTremble 120ms linear infinite;
+}
+
+.piece-tf-airborne {
+  animation: pieceTfAirborne 640ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 /* Subtle custom dark scrollbars matching Chess.com */
@@ -95,38 +169,353 @@
   background: #5b5751;
 }
 
-/* VFX Keyframes */
-@keyframes hollowPurpleBeam {
+/* ===== Hollow Purple (Fast Blue+Red Fusion -> 1.25s Orb Hold -> Beam Fire = 3600ms) ===== */
+@keyframes hpBlueFuse {
   0% {
     opacity: 0;
-    transform: scaleX(0.12) scaleY(0.25);
+    transform: translate(-50%, -50%) translate(0px, -95px) scale(0.35);
   }
-  18% {
+  8% {
     opacity: 1;
-    transform: scaleX(1) scaleY(1.22);
+    transform: translate(-50%, -50%) translate(-18px, -82px) scale(1.05);
+  }
+  17% {
+    opacity: 1;
+    transform: translate(-50%, -50%) translate(24px, -42px) scale(1.12);
+  }
+  27% {
+    opacity: 1;
+    transform: translate(-50%, -50%) translate(0px, 0px) scale(0.95);
+  }
+  30%,
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) translate(0px, 0px) scale(0.2);
+  }
+}
+
+@keyframes hpRedFuse {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) translate(0px, 95px) scale(0.35);
+  }
+  8% {
+    opacity: 1;
+    transform: translate(-50%, -50%) translate(18px, 82px) scale(1.05);
+  }
+  17% {
+    opacity: 1;
+    transform: translate(-50%, -50%) translate(-24px, 42px) scale(1.12);
+  }
+  27% {
+    opacity: 1;
+    transform: translate(-50%, -50%) translate(0px, 0px) scale(0.95);
+  }
+  30%,
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) translate(0px, 0px) scale(0.2);
+  }
+}
+
+@keyframes hpFusionFlash {
+  0%,
+  25% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.2);
+  }
+  29% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1.75);
+  }
+  39% {
+    opacity: 0.35;
+    transform: translate(-50%, -50%) scale(2.3);
+  }
+  48%,
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(2.5);
+  }
+}
+
+@keyframes hpPurpleOrbChargeAndShoot {
+  0%,
+  27% {
+    opacity: 0;
+    left: 0%;
+    transform: translate(-50%, -50%) scale(0.15);
+  }
+  29% {
+    opacity: 1;
+    left: 0%;
+    transform: translate(-50%, -50%) scale(1.16);
+  }
+  43% {
+    opacity: 1;
+    left: 0%;
+    transform: translate(-50%, -50%) scale(1.02);
+  }
+  58% {
+    opacity: 1;
+    left: 0%;
+    transform: translate(-50%, -50%) scale(1.22);
+  }
+  64% {
+    opacity: 1;
+    left: 0%;
+    transform: translate(-50%, -50%) scale(1.38);
+  }
+  66% {
+    opacity: 1;
+    left: 3%;
+    transform: translate(-50%, -50%) scale(1.26);
+  }
+  89% {
+    opacity: 1;
+    left: 100%;
+    transform: translate(-50%, -50%) scale(1.36);
+  }
+  100% {
+    opacity: 0;
+    left: 108%;
+    transform: translate(-50%, -50%) scale(0.5);
+  }
+}
+
+@keyframes hpPurpleTrailShoot {
+  0%,
+  64% {
+    opacity: 0;
+    transform: scaleX(0) scaleY(0.25);
+  }
+  69% {
+    opacity: 1;
+    transform: scaleX(0.24) scaleY(1.22);
+  }
+  88% {
+    opacity: 0.96;
+    transform: scaleX(1) scaleY(1.05);
+  }
+  100% {
+    opacity: 0;
+    transform: scaleX(1.04) scaleY(0.12);
+  }
+}
+
+@keyframes hpTileVaporize {
+  0%,
+  66% {
+    opacity: 0;
+    transform: scale(0.65);
   }
   75% {
-    opacity: 0.96;
+    opacity: 0.95;
+    transform: scale(1.08);
+  }
+  92% {
+    opacity: 0.45;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.9);
+  }
+}
+
+@keyframes hpAtmosphere {
+  0% {
+    opacity: 0;
+  }
+  11% {
+    opacity: 0.92;
+  }
+  86% {
+    opacity: 0.85;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes hpOriginSeal {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) perspective(540px) rotateX(60deg) rotateZ(0deg) scale(0.3);
+  }
+  12% {
+    opacity: 0.95;
+    transform: translate(-50%, -50%) perspective(540px) rotateX(60deg) rotateZ(45deg) scale(1.06);
+  }
+  64% {
+    opacity: 0.88;
+    transform: translate(-50%, -50%) perspective(540px) rotateX(60deg) rotateZ(150deg) scale(1.16);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) perspective(540px) rotateX(60deg) rotateZ(220deg) scale(1.4);
+  }
+}
+
+@keyframes hpRingSpinA {
+  0% {
+    transform: perspective(360px) rotateX(62deg) rotateY(-18deg) rotateZ(0deg);
+  }
+  100% {
+    transform: perspective(360px) rotateX(62deg) rotateY(-18deg) rotateZ(360deg);
+  }
+}
+
+@keyframes hpRingSpinB {
+  0% {
+    transform: perspective(360px) rotateX(-58deg) rotateY(22deg) rotateZ(360deg);
+  }
+  100% {
+    transform: perspective(360px) rotateX(-58deg) rotateY(22deg) rotateZ(0deg);
+  }
+}
+
+@keyframes hpOrbLightning {
+  0%,
+  100% {
+    opacity: 0.95;
+    transform: rotate(0deg) scale(1);
+  }
+  25% {
+    opacity: 0.65;
+    transform: rotate(22deg) scale(1.08);
+  }
+  50% {
+    opacity: 1;
+    transform: rotate(45deg) scale(0.94);
+  }
+  75% {
+    opacity: 0.72;
+    transform: rotate(70deg) scale(1.12);
+  }
+}
+
+@keyframes hpBeamArcs {
+  0%,
+  64% {
+    opacity: 0;
+    transform: scaleX(0);
+  }
+  69% {
+    opacity: 1;
+    transform: scaleX(0.32) scaleY(1.15);
+  }
+  88% {
+    opacity: 0.94;
     transform: scaleX(1) scaleY(1);
   }
   100% {
     opacity: 0;
-    transform: scaleX(1) scaleY(0.15);
+    transform: scaleX(1.05) scaleY(0.25);
   }
 }
 
-@keyframes zaWarudoRipple {
-  0% {
-    transform: scale(0.15);
-    opacity: 0.95;
+@keyframes pieceDelayedVaporize {
+  0%,
+  73% {
+    opacity: 1;
+    filter: none;
   }
-  50% {
-    transform: scale(1.65);
-    opacity: 0.8;
+  84% {
+    opacity: 1;
+    filter: brightness(2.4) drop-shadow(0 0 14px #c084fc);
   }
   100% {
-    transform: scale(2.4);
     opacity: 0;
+    filter: brightness(3) blur(3px);
+  }
+}
+
+/* ===== Za Warudo (Time Stop) Screen Shake, Rainbow Wave & Greyscale ===== */
+@keyframes zaWarudoScreenShake {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  8% {
+    transform: translate3d(-9px, 6px, 0) rotate(-0.6deg);
+  }
+  16% {
+    transform: translate3d(10px, -7px, 0) rotate(0.65deg);
+  }
+  24% {
+    transform: translate3d(-11px, -5px, 0) rotate(-0.5deg);
+  }
+  32% {
+    transform: translate3d(9px, 8px, 0) rotate(0.55deg);
+  }
+  42% {
+    transform: translate3d(-7px, 5px, 0) rotate(-0.35deg);
+  }
+  52% {
+    transform: translate3d(6px, -6px, 0) rotate(0.3deg);
+  }
+  64% {
+    transform: translate3d(-5px, 3px, 0) rotate(-0.2deg);
+  }
+  76% {
+    transform: translate3d(4px, -2px, 0) rotate(0.15deg);
+  }
+  88% {
+    transform: translate3d(-2px, 1px, 0);
+  }
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes zaWarudoRainbowWave {
+  0% {
+    transform: translate(-50%, -50%) scale(0.08) rotate(0deg);
+    opacity: 0.98;
+  }
+  48% {
+    transform: translate(-50%, -50%) scale(2.8) rotate(120deg);
+    opacity: 0.92;
+  }
+  72% {
+    transform: translate(-50%, -50%) scale(2.1) rotate(200deg);
+    opacity: 0.65;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(3.4) rotate(280deg);
+    opacity: 0;
+  }
+}
+
+@keyframes zaWarudoRainbowBackdrop {
+  0% {
+    opacity: 0;
+    backdrop-filter: hue-rotate(0deg) saturate(1.2) invert(0);
+  }
+  14% {
+    opacity: 1;
+    backdrop-filter: hue-rotate(95deg) saturate(3.2) invert(0.85) contrast(1.25);
+  }
+  36% {
+    opacity: 1;
+    backdrop-filter: hue-rotate(210deg) saturate(3.5) invert(0.65) contrast(1.2);
+  }
+  62% {
+    opacity: 0.9;
+    backdrop-filter: hue-rotate(320deg) saturate(2.6) invert(0.35);
+  }
+  100% {
+    opacity: 0;
+    backdrop-filter: hue-rotate(360deg) saturate(1) invert(0);
+  }
+}
+
+@keyframes zaWarudoGreyscaleIn {
+  0% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
   }
 }
 
@@ -192,12 +581,68 @@
   }
 }
 
-.animate-hollow-purple {
-  animation: hollowPurpleBeam 620ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+.animate-hp-blue {
+  animation: hpBlueFuse 3600ms cubic-bezier(0.32, 0, 0.2, 1) forwards;
 }
 
-.animate-za-warudo {
-  animation: zaWarudoRipple 780ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+.animate-hp-red {
+  animation: hpRedFuse 3600ms cubic-bezier(0.32, 0, 0.2, 1) forwards;
+}
+
+.animate-hp-flash {
+  animation: hpFusionFlash 3600ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-hp-orb {
+  animation: hpPurpleOrbChargeAndShoot 3600ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-hp-trail {
+  animation: hpPurpleTrailShoot 3600ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-hp-tile {
+  animation: hpTileVaporize 3600ms ease-out forwards;
+}
+
+.animate-hp-atmosphere {
+  animation: hpAtmosphere 3600ms ease-in-out forwards;
+}
+
+.animate-hp-origin-seal {
+  animation: hpOriginSeal 3600ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-hp-ring-spin-a {
+  animation: hpRingSpinA 720ms linear infinite;
+}
+
+.animate-hp-ring-spin-b {
+  animation: hpRingSpinB 640ms linear infinite;
+}
+
+.animate-hp-orb-lightning {
+  animation: hpOrbLightning 320ms steps(4, end) infinite;
+}
+
+.animate-hp-beam-arcs {
+  animation: hpBeamArcs 3600ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-screen-shake {
+  animation: zaWarudoScreenShake 950ms cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+}
+
+.animate-za-warudo-rainbow {
+  animation: zaWarudoRainbowWave 1750ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-za-warudo-backdrop {
+  animation: zaWarudoRainbowBackdrop 1550ms ease-out forwards;
+}
+
+.animate-za-warudo-greyscale {
+  animation: zaWarudoGreyscaleIn 600ms ease-out 700ms both;
 }
 
 .animate-shockwave {
@@ -212,8 +657,3333 @@
   animation: roadRollerDrop 700ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
+/* ===== Domain Expansion: Unlimited Void & Malevolent Shrine ===== */
+@keyframes domainBannerReveal {
+  0% {
+    opacity: 0;
+    transform: scale(1.18);
+    filter: blur(6px);
+  }
+  16% {
+    opacity: 1;
+    transform: scale(1);
+    filter: blur(0px);
+  }
+  72% {
+    opacity: 1;
+    transform: scale(1.02);
+    filter: blur(0px);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.96);
+    filter: blur(4px);
+  }
+}
+
+@keyframes uvChantAura {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.45);
+  }
+  8% {
+    opacity: 0.9;
+    transform: translate(-50%, -50%) scale(1.0);
+  }
+  92% {
+    opacity: 0.95;
+    transform: translate(-50%, -50%) scale(1.18);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(1.26);
+  }
+}
+
+@keyframes uvStage1Darkness {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0);
+  }
+  2% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(0.03);
+  }
+  100% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+}
+
+@keyframes uvAssetPopOut {
+  0% {
+    opacity: 0;
+    transform: scale(0.02);
+  }
+  18% {
+    opacity: 1;
+    transform: scale(0.32);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes uvAssetSlowZoomOut {
+  0% {
+    transform: scale(1);
+  }
+  100% {
+    transform: scale(1.26);
+  }
+}
+
+@keyframes uvUnifiedFadeOut {
+  0% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes uvStunBurst {
+  0% {
+    opacity: 0;
+    transform: scale(0.42);
+  }
+  28% {
+    opacity: 0.92;
+    transform: scale(1.08);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.24);
+  }
+}
+
+@keyframes uvStunIndicatorIn {
+  0% {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes uvOrbitSlow {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes uvOrbitReverse {
+  0% {
+    transform: rotate(360deg);
+  }
+  100% {
+    transform: rotate(0deg);
+  }
+}
+
+@keyframes uvStarTwinkle {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes uvNebulaBreathe {
+  0%,
+  100% {
+    opacity: 0.55;
+    transform: scale(1) rotate(0deg);
+  }
+  50% {
+    opacity: 0.92;
+    transform: scale(1.05) rotate(8deg);
+  }
+}
+
+@keyframes msBackdropPulse {
+  0% {
+    opacity: 0;
+  }
+  8% {
+    opacity: 0.36;
+  }
+  32% {
+    opacity: 0.42;
+  }
+  44% {
+    opacity: 0.52;
+  }
+  46.5% {
+    opacity: 0.96;
+  }
+  72% {
+    opacity: 0.9;
+  }
+  84% {
+    opacity: 0.62;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes msChantAura {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.45);
+  }
+  10% {
+    opacity: 0.85;
+    transform: translate(-50%, -50%) scale(1.05);
+  }
+  34% {
+    opacity: 0.92;
+    transform: translate(-50%, -50%) scale(1.22);
+  }
+  44.5% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(0.75);
+  }
+  48%,
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(1.65);
+  }
+}
+
+@keyframes msCompressRing {
+  0%,
+  28% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(1.45);
+  }
+  34% {
+    opacity: 0.85;
+    transform: translate(-50%, -50%) scale(1.05);
+  }
+  44.5% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(0.18);
+  }
+  47%,
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.05);
+  }
+}
+
+@keyframes msShockwave {
+  0%,
+  44.5% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.06);
+  }
+  47% {
+    opacity: 0.98;
+    transform: translate(-50%, -50%) scale(0.42);
+  }
+  62% {
+    opacity: 0.82;
+    transform: translate(-50%, -50%) scale(1.16);
+  }
+  74%,
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(1.48);
+  }
+}
+
+@keyframes msEruptionFlash {
+  0%,
+  44.5% {
+    opacity: 0;
+  }
+  46.5% {
+    opacity: 0.95;
+  }
+  53% {
+    opacity: 0.25;
+  }
+  62%,
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes msBellWave {
+  0%,
+  71.5% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.12);
+  }
+  74% {
+    opacity: 0.92;
+    transform: translate(-50%, -50%) scale(0.48);
+  }
+  92% {
+    opacity: 0.38;
+    transform: translate(-50%, -50%) scale(1.32);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(1.52);
+  }
+}
+
+@keyframes msShrineRise {
+  0%,
+  44.5% {
+    opacity: 0;
+    transform: translateY(20%) scale(0.72);
+  }
+  51% {
+    opacity: 0.96;
+    transform: translateY(0%) scale(1.04);
+  }
+  72% {
+    opacity: 0.92;
+    transform: translateY(-2%) scale(1);
+  }
+  76% {
+    opacity: 0.98;
+    transform: translateY(-2.5%) scale(1.03);
+  }
+  90% {
+    opacity: 0.55;
+    transform: translateY(-4%) scale(1.05);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-7%) scale(1.08);
+  }
+}
+
+@keyframes msChantCallout {
+  0%,
+  2% {
+    opacity: 0;
+    transform: scale(1.1);
+    filter: blur(4px);
+  }
+  8% {
+    opacity: 0.92;
+    transform: scale(1);
+    filter: blur(0px);
+  }
+  30% {
+    opacity: 0.9;
+    transform: scale(1.02);
+    filter: blur(0px);
+  }
+  37%,
+  100% {
+    opacity: 0;
+    transform: scale(0.95);
+    filter: blur(3px);
+  }
+}
+
+@keyframes msTitleCallout {
+  0%,
+  44.5% {
+    opacity: 0;
+    transform: scale(1.24);
+    filter: blur(6px);
+  }
+  49% {
+    opacity: 1;
+    transform: scale(1);
+    filter: blur(0px);
+  }
+  74% {
+    opacity: 1;
+    transform: scale(1.03);
+    filter: blur(0px);
+  }
+  86%,
+  100% {
+    opacity: 0;
+    transform: scale(0.96);
+    filter: blur(4px);
+  }
+}
+
+@keyframes msAmbientReveal {
+  0% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes msSlashStrike {
+  0% {
+    stroke-dashoffset: 160;
+    opacity: 0;
+  }
+  18% {
+    opacity: 1;
+  }
+  58% {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+  100% {
+    stroke-dashoffset: 0;
+    opacity: 0;
+  }
+}
+
+@keyframes msAmbientSlash {
+  0%,
+  72% {
+    opacity: 0;
+    stroke-dashoffset: 140;
+  }
+  80% {
+    opacity: 0.72;
+  }
+  92% {
+    opacity: 0.55;
+    stroke-dashoffset: 0;
+  }
+  100% {
+    opacity: 0;
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes msZonePulse {
+  0%,
+  100% {
+    filter: brightness(0.95);
+  }
+  50% {
+    filter: brightness(1.16);
+  }
+}
+
+@keyframes msEmberRise {
+  0% {
+    transform: translateY(0) scale(0.6);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.9;
+  }
+  100% {
+    transform: translateY(-210px) scale(0.2);
+    opacity: 0;
+  }
+}
+
+@keyframes msCursedFlame {
+  0%,
+  100% {
+    transform: translate(-50%, -50%) scale(0.96, 0.98) rotate(-1deg);
+    filter: drop-shadow(0 0 10px rgba(239, 68, 68, 0.9));
+  }
+  35% {
+    transform: translate(-50%, -52%) scale(1.04, 1.07) rotate(1.2deg);
+    filter: drop-shadow(0 0 16px rgba(248, 113, 113, 0.98));
+  }
+  68% {
+    transform: translate(-50%, -49%) scale(0.99, 1.03) rotate(-0.8deg);
+    filter: drop-shadow(0 0 13px rgba(220, 38, 38, 0.95));
+  }
+}
+
+@keyframes msSkullEyePulse {
+  0%,
+  100% {
+    opacity: 0.85;
+    transform: scale(0.95);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.14);
+  }
+}
+
+@keyframes msAmbientShrineRise {
+  0% {
+    opacity: 0;
+    transform: translateY(24%) scale(0.94);
+  }
+  65% {
+    opacity: 1;
+    transform: translateY(-1%) scale(1.01);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0%) scale(1);
+  }
+}
+
+@keyframes msCrescentStrike {
+  0% {
+    opacity: 0;
+    transform: scale(0.76) rotate(-4deg);
+    filter: brightness(1.8);
+  }
+  16% {
+    opacity: 1;
+    transform: scale(1.02) rotate(0deg);
+    filter: brightness(1.25);
+  }
+  55% {
+    opacity: 0.95;
+    transform: scale(1.03) rotate(0.5deg);
+    filter: brightness(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.06) rotate(1deg);
+    filter: brightness(0.9);
+  }
+}
+
+@keyframes msAuraFrame6 {
+  0% {
+    opacity: 1;
+  }
+  16.6667% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes msDomainSlashLoop {
+  0%,
+  52% {
+    opacity: 0;
+    transform: scale(0.62);
+  }
+  64% {
+    opacity: 1;
+    transform: scale(1.04);
+  }
+  80% {
+    opacity: 0.88;
+    transform: scale(1.07);
+  }
+  94%,
+  100% {
+    opacity: 0;
+    transform: scale(1.12);
+  }
+}
+
+@keyframes msPortalPulse {
+  0%,
+  100% {
+    opacity: 0.86;
+    filter: drop-shadow(0 0 12px rgba(239, 68, 68, 0.85));
+  }
+  50% {
+    opacity: 1;
+    filter: drop-shadow(0 0 22px rgba(255, 90, 90, 1));
+  }
+}
+
+@keyframes msAmbientArcShimmer {
+  0%,
+  100% {
+    opacity: 0.72;
+    filter: drop-shadow(0 0 6px rgba(239, 68, 68, 0.8));
+  }
+  50% {
+    opacity: 0.98;
+    filter: drop-shadow(0 0 12px rgba(248, 113, 113, 1));
+  }
+}
+
+@keyframes msInkBurst {
+  0% {
+    opacity: 0;
+    transform: scale(0.45);
+  }
+  20% {
+    opacity: 0.96;
+    transform: scale(1.04);
+  }
+  70% {
+    opacity: 0.85;
+    transform: scale(1.08);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.14);
+  }
+}
+
+@keyframes pieceDelayedSlash {
+  0%,
+  72% {
+    opacity: 1;
+    filter: none;
+  }
+  82% {
+    opacity: 1;
+    filter: brightness(2.4) saturate(2.6) drop-shadow(0 0 14px #ef4444);
+  }
+  100% {
+    opacity: 0;
+    filter: brightness(2.8) blur(2.5px);
+    transform-origin: center;
+  }
+}
+
+.piece-sprite.piece-slash-delayed {
+  animation: pieceDelayedSlash 3950ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes pieceTurnDelayedSlash {
+  0%,
+  36% {
+    opacity: 1;
+    filter: none;
+  }
+  58% {
+    opacity: 1;
+    filter: brightness(2.4) saturate(2.6) drop-shadow(0 0 14px #ef4444);
+  }
+  100% {
+    opacity: 0;
+    filter: brightness(2.8) blur(2.5px);
+    transform-origin: center;
+  }
+}
+
+.piece-sprite.piece-turn-slash-delayed {
+  animation: pieceTurnDelayedSlash 780ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-domain-banner {
+  animation: domainBannerReveal 2600ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-uv-chant-aura {
+  animation: uvChantAura 5800ms ease-out forwards;
+}
+
+.animate-uv-stage1-darkness {
+  animation: uvStage1Darkness 200ms cubic-bezier(0.35, 0, 0.65, 1) 5800ms both;
+}
+
+.animate-uv-stage2-pop {
+  animation: uvAssetPopOut 200ms cubic-bezier(0.16, 1, 0.3, 1) 6000ms both;
+}
+
+.animate-uv-stage2-zoom {
+  animation: uvAssetSlowZoomOut 37500ms linear 6200ms forwards;
+}
+
+.animate-uv-stage3-pop {
+  animation: uvAssetPopOut 200ms cubic-bezier(0.16, 1, 0.3, 1) 6000ms both;
+}
+
+.animate-uv-stage3-zoom {
+  animation: uvAssetSlowZoomOut 37500ms linear 6200ms forwards;
+}
+
+.animate-uv-unified-fadeout {
+  animation: uvUnifiedFadeOut 650ms ease-out forwards;
+}
+
+.animate-uv-stun-burst {
+  animation: uvStunBurst 880ms ease-out forwards;
+}
+
+.animate-uv-stun-indicator-in {
+  animation: uvStunIndicatorIn 240ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-uv-orbit-slow {
+  animation: uvOrbitSlow 28s linear infinite;
+}
+
+.animate-uv-orbit-reverse {
+  animation: uvOrbitReverse 22s linear infinite;
+}
+
+.animate-uv-star-twinkle {
+  animation: uvStarTwinkle 2.4s ease-in-out infinite;
+}
+
+.animate-uv-nebula-breathe {
+  animation: uvNebulaBreathe 6s ease-in-out infinite;
+}
+
+.animate-ms-backdrop {
+  animation: msBackdropPulse 5400ms ease-out forwards;
+}
+
+.animate-ms-chant-aura {
+  animation: msChantAura 5400ms ease-out forwards;
+}
+
+.animate-ms-compress-ring {
+  animation: msCompressRing 5400ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+
+.animate-ms-shockwave {
+  animation: msShockwave 5400ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-ms-eruption-flash {
+  animation: msEruptionFlash 5400ms ease-out forwards;
+}
+
+.animate-ms-bell-wave {
+  animation: msBellWave 5400ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-ms-shrine-rise {
+  animation: msShrineRise 5400ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-ms-chant-callout {
+  animation: msChantCallout 5400ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-ms-title-callout {
+  animation: msTitleCallout 5400ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-ms-ambient-reveal {
+  animation: msAmbientReveal 420ms ease-out 2450ms both;
+}
+
+.animate-ms-unified-fadeout {
+  animation: uvUnifiedFadeOut 650ms ease-out forwards;
+}
+
+.animate-ms-slash {
+  animation: msSlashStrike 420ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-ms-ambient-slash {
+  stroke-dasharray: 140;
+  animation: msAmbientSlash 2.8s ease-out infinite;
+}
+
+.animate-ms-zone-pulse {
+  animation: msZonePulse 2.4s ease-in-out infinite;
+}
+
+.animate-ms-ember {
+  animation: msEmberRise 2.2s ease-out infinite;
+}
+
+.animate-ms-cursed-flame {
+  animation: msCursedFlame 1.5s ease-in-out infinite;
+}
+
+.animate-ms-skull-eye {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: msSkullEyePulse 1.8s ease-in-out infinite;
+}
+
+.animate-ms-ambient-shrine-rise {
+  animation: msAmbientShrineRise 680ms cubic-bezier(0.16, 1, 0.3, 1) 2460ms both;
+}
+
+.animate-ms-crescent-strike {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: msCrescentStrike 540ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-ms-ambient-arc {
+  animation: msAmbientArcShimmer 2.6s ease-in-out infinite;
+}
+
+.animate-ms-aura-frame {
+  opacity: 0;
+  animation: msAuraFrame6 540ms steps(1, end) infinite;
+}
+
+.animate-ms-domain-slash-loop {
+  animation: msDomainSlashLoop 1.15s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+.animate-ms-portal-pulse {
+  animation: msPortalPulse 2.2s ease-in-out infinite;
+}
+
+.animate-ms-ink-burst {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: msInkBurst 620ms ease-out both;
+}
+
+/* ===== Coach Voiceover Speaking Indicator ===== */
+@keyframes coachEqualizerBar {
+  0%,
+  100% {
+    transform: scaleY(0.32);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+@keyframes coachSpeakRing {
+  0% {
+    transform: scale(0.96);
+    opacity: 0.78;
+  }
+  70% {
+    transform: scale(1.16);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.16);
+    opacity: 0;
+  }
+}
+
+.animate-coach-eq {
+  transform-origin: bottom;
+  animation: coachEqualizerBar 680ms ease-in-out infinite;
+}
+
+.animate-coach-ring {
+  animation: coachSpeakRing 1.35s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+/* ===== Saitama: Serious Punch (5.00s Synced Sakuga — Hold through voiceline until 2.70s impact), Serious Table Flip, Normal Punch & Sonic Dash ===== */
+@keyframes spVignette {
+  0% {
+    opacity: 0;
+  }
+  8% {
+    opacity: 0.68;
+  }
+  36% {
+    opacity: 0.84;
+  }
+  53.5% {
+    opacity: 0.96;
+  }
+  58% {
+    opacity: 0.28;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes spImpactFlash {
+  0%,
+  53.5% {
+    opacity: 0;
+  }
+  55.5% {
+    opacity: 0.98;
+  }
+  58.5% {
+    opacity: 0.85;
+  }
+  63% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes spSpeedlines {
+  0% {
+    opacity: 0;
+    transform: scale(1.55);
+  }
+  6% {
+    opacity: 1;
+    transform: scale(1.42);
+  }
+  28% {
+    opacity: 1;
+    transform: scale(1.16) rotate(0.6deg);
+  }
+  48% {
+    opacity: 1;
+    transform: scale(0.92) rotate(-0.4deg);
+  }
+  53.5% {
+    opacity: 1;
+    transform: scale(0.84);
+  }
+  57% {
+    opacity: 1;
+    transform: scale(1.24);
+  }
+  82% {
+    opacity: 1;
+    transform: scale(0.94);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.18);
+  }
+}
+
+@keyframes spChargeRing {
+  0% {
+    opacity: 0;
+    transform: perspective(480px) rotateX(64deg) rotateZ(0deg) scale(1.38);
+  }
+  10% {
+    opacity: 0.92;
+    transform: perspective(480px) rotateX(64deg) rotateZ(55deg) scale(1.05);
+  }
+  36% {
+    opacity: 0.98;
+    transform: perspective(480px) rotateX(64deg) rotateZ(180deg) scale(0.72);
+  }
+  53.5% {
+    opacity: 1;
+    transform: perspective(480px) rotateX(64deg) rotateZ(295deg) scale(0.38);
+  }
+  56%,
+  100% {
+    opacity: 0;
+    transform: perspective(480px) rotateX(64deg) rotateZ(330deg) scale(0.18);
+  }
+}
+
+@keyframes spImpactCrater {
+  0%,
+  53.5% {
+    opacity: 0;
+    transform: perspective(500px) rotateX(64deg) scale(0.22);
+  }
+  57% {
+    opacity: 1;
+    transform: perspective(500px) rotateX(64deg) scale(1.18);
+  }
+  82% {
+    opacity: 0.85;
+    transform: perspective(500px) rotateX(64deg) scale(1.34);
+  }
+  100% {
+    opacity: 0;
+    transform: perspective(500px) rotateX(64deg) scale(1.52);
+  }
+}
+
+@keyframes spWindupHalo {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(1.45) rotate(0deg);
+  }
+  10% {
+    opacity: 0.9;
+    transform: translate(-50%, -50%) scale(1.08) rotate(75deg);
+  }
+  36% {
+    opacity: 0.95;
+    transform: translate(-50%, -50%) scale(0.74) rotate(200deg);
+  }
+  53.5% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(0.3) rotate(330deg);
+  }
+  56%,
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.1) rotate(360deg);
+  }
+}
+
+@keyframes spSeriesCallout {
+  0%,
+  2% {
+    opacity: 0;
+    transform: translateY(-14px) scale(1.12);
+  }
+  7% {
+    opacity: 1;
+    transform: translateY(0px) scale(1);
+  }
+  45% {
+    opacity: 1;
+    transform: translateY(0px) scale(1);
+  }
+  51%,
+  100% {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.95);
+  }
+}
+
+@keyframes spFistStrike {
+  0% {
+    opacity: 0;
+    transform: translate(-18%, -50%) scale(0.76);
+  }
+  7% {
+    opacity: 1;
+    transform: translate(-24%, -50%) scale(0.86);
+  }
+  28% {
+    opacity: 1;
+    transform: translate(-30%, -50%) scale(0.92);
+  }
+  36% {
+    opacity: 1;
+    transform: translate(-34%, -50%) scale(0.94);
+  }
+  44% {
+    opacity: 1;
+    transform: translate(-36%, -48%) scale(0.96);
+  }
+  49% {
+    opacity: 1;
+    transform: translate(-35%, -52%) scale(0.96);
+  }
+  53.5% {
+    opacity: 1;
+    transform: translate(-38%, -50%) scale(0.98);
+  }
+  57% {
+    opacity: 1;
+    transform: translate(30%, -50%) scale(1.08);
+  }
+  68% {
+    opacity: 1;
+    transform: translate(22%, -50%) scale(1.02);
+  }
+  85% {
+    opacity: 0.9;
+    transform: translate(14%, -50%) scale(0.92);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(6%, -50%) scale(0.8);
+  }
+}
+
+@keyframes spOriginBurst {
+  0%,
+  53.5% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.15) rotate(-24deg);
+  }
+  57% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1.36) rotate(10deg);
+  }
+  84% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1.14) rotate(22deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(1.58) rotate(36deg);
+  }
+}
+
+@keyframes spConeBlast {
+  0%,
+  53.5% {
+    opacity: 0;
+    transform: scaleX(0.06) scaleY(0.14);
+    transform-origin: 0% 50%;
+  }
+  57.5% {
+    opacity: 1;
+    transform: scaleX(1.04) scaleY(1.12);
+    transform-origin: 0% 50%;
+  }
+  86% {
+    opacity: 1;
+    transform: scaleX(1.12) scaleY(1.18);
+    transform-origin: 0% 50%;
+  }
+  100% {
+    opacity: 0;
+    transform: scaleX(1.18) scaleY(0.28);
+    transform-origin: 0% 50%;
+  }
+}
+
+@keyframes spShockArcFly {
+  0% {
+    opacity: 0;
+    transform: translate(-10%, -50%) scale(0.35);
+  }
+  16% {
+    opacity: 1;
+    transform: translate(85%, -50%) scale(0.96);
+  }
+  64% {
+    opacity: 0.94;
+    transform: translate(395%, -50%) scale(1.3);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(565%, -50%) scale(1.52);
+  }
+}
+
+@keyframes spDebrisShoot {
+  0% {
+    opacity: 0;
+    transform: translateX(-35px) scaleX(0.4);
+  }
+  18% {
+    opacity: 1;
+    transform: translateX(95px) scaleX(1.12);
+  }
+  70% {
+    opacity: 0.88;
+    transform: translateX(465px) scaleX(1.32);
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(625px) scaleX(0.7);
+  }
+}
+
+@keyframes spTileImpact {
+  0% {
+    opacity: 0;
+    transform: scale(0.45);
+  }
+  18% {
+    opacity: 0.98;
+    transform: scale(1.08);
+  }
+  65% {
+    opacity: 0.72;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.92);
+  }
+}
+
+@keyframes spBannerReveal {
+  0%,
+  53.5% {
+    opacity: 0;
+    transform: translateY(18px) scale(1.22);
+  }
+  57.5% {
+    opacity: 1;
+    transform: translateY(0px) scale(1);
+  }
+  88% {
+    opacity: 1;
+    transform: translateY(0px) scale(1.02);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.95);
+  }
+}
+
+@keyframes tfBannerReveal {
+  0% {
+    opacity: 0;
+    transform: translateY(18px) scale(1.18);
+  }
+  10% {
+    opacity: 1;
+    transform: translateY(0px) scale(1);
+  }
+  80% {
+    opacity: 1;
+    transform: translateY(0px) scale(1.02);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.95);
+  }
+}
+
+@keyframes pieceDelayedPunch {
+  0%,
+  64% {
+    opacity: 1;
+    filter: none;
+  }
+  68% {
+    opacity: 1;
+    filter: brightness(2.8) contrast(1.5) drop-shadow(0 0 18px #dc2626);
+  }
+  82% {
+    opacity: 0.35;
+    filter: brightness(3.2) blur(3px);
+  }
+  100% {
+    opacity: 0;
+    filter: brightness(3.5) blur(6px);
+  }
+}
+
+/* ===== Serious Table Flip: Phase 1 Hand Shove -> Phase 2 Spreading Cracks -> Phase 3 Original 3D Flip ===== */
+@keyframes tfHandShove {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -142%) scale(1.08);
+  }
+  3.5% {
+    opacity: 1;
+    transform: translate(-50%, -118%) scale(1.05);
+  }
+  5.6% {
+    opacity: 1;
+    transform: translate(-50%, -84%) scale(0.96, 1.05);
+  }
+  9% {
+    opacity: 1;
+    transform: translate(-50%, -81%) scale(1, 1);
+  }
+  28% {
+    opacity: 1;
+    transform: translate(-50%, -81%) scale(1);
+  }
+  36% {
+    opacity: 1;
+    transform: translate(-51.5%, -82%) scale(1.01);
+  }
+  44% {
+    opacity: 1;
+    transform: translate(-48.5%, -80%) scale(1.01);
+  }
+  54% {
+    opacity: 1;
+    transform: translate(-51.5%, -82%) scale(1.02);
+  }
+  64% {
+    opacity: 1;
+    transform: translate(-48.5%, -81%) scale(1.02);
+  }
+  72% {
+    opacity: 1;
+    transform: translate(-52.5%, -83%) scale(1.03) rotate(-1.5deg);
+  }
+  78% {
+    opacity: 1;
+    transform: translate(-47.5%, -82%) scale(1.03) rotate(1.5deg);
+  }
+  84% {
+    opacity: 1;
+    transform: translate(-52.5%, -84%) scale(1.04) rotate(-2.5deg);
+  }
+  89% {
+    opacity: 1;
+    transform: translate(-48%, -86%) scale(1.05) rotate(2deg);
+  }
+  93% {
+    opacity: 1;
+    transform: translate(-50%, -152%) scale(1.14) rotate(-8deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -178%) scale(1.18) rotate(-12deg);
+  }
+}
+
+@keyframes tfHandRing {
+  0%,
+  5% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.2);
+  }
+  6.5% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(0.55);
+  }
+  22% {
+    opacity: 0.72;
+    transform: translate(-50%, -50%) scale(1.38);
+  }
+  34%,
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(1.75);
+  }
+}
+
+@keyframes tfHandCraterSvg {
+  0%,
+  5% {
+    opacity: 0;
+  }
+  6.5% {
+    opacity: 1;
+  }
+  92% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes tfHandChip {
+  0%,
+  15% {
+    opacity: 0;
+    transform: translate(-50%, -50%) translate3d(0, 0, 0) rotate(0deg) scale(0.4);
+  }
+  22% {
+    opacity: 1;
+    transform: translate(-50%, -50%) translate3d(calc(var(--chip-dx) * 0.55), calc(var(--chip-dy) * 0.75 - 12px), 0) rotate(calc(var(--chip-rot) * 0.45)) scale(1.05);
+  }
+  70% {
+    opacity: 0.9;
+    transform: translate(-50%, -50%) translate3d(var(--chip-dx), var(--chip-dy), 0) rotate(var(--chip-rot)) scale(0.9);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) translate3d(calc(var(--chip-dx) * 1.15), calc(var(--chip-dy) + 18px), 0) rotate(calc(var(--chip-rot) * 1.25)) scale(0.5);
+  }
+}
+
+@keyframes tfCrackTravel {
+  0% {
+    opacity: 0;
+    stroke-dashoffset: 100;
+  }
+  2% {
+    opacity: 1;
+    stroke-dashoffset: 99;
+  }
+  100% {
+    opacity: 1;
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes tfCrackSpall {
+  0% {
+    opacity: 0;
+  }
+  30% {
+    opacity: 0.95;
+  }
+  100% {
+    opacity: 0.9;
+  }
+}
+
+@keyframes tfFractureFade {
+  0%,
+  91% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes tfImpactFlash {
+  0% {
+    opacity: 0;
+  }
+  2.5% {
+    opacity: 0.92;
+  }
+  8% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes tfSpeedlines {
+  0% {
+    opacity: 0;
+    transform: translateY(110px);
+  }
+  10% {
+    opacity: 0.94;
+    transform: translateY(0px);
+  }
+  62% {
+    opacity: 0.58;
+    transform: translateY(-110px);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-190px);
+  }
+}
+
+@keyframes tfCraterReveal {
+  0% {
+    opacity: 0;
+    transform: scale(0.86);
+  }
+  6% {
+    opacity: 1;
+    transform: scale(1.03);
+  }
+  82% {
+    opacity: 0.92;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+
+@keyframes tfSlabFlip3d {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 0, 0) rotateX(0deg) rotateZ(0deg) scale(1);
+  }
+  1.5% {
+    opacity: 1;
+    transform: translate3d(-4px, 3px, 0) rotateX(6deg) rotateZ(-2deg) scale(1.02);
+  }
+  4% {
+    opacity: 1;
+    transform: translate3d(4px, -2px, 0) rotateX(11deg) rotateZ(2deg) scale(1.04);
+  }
+  15% {
+    opacity: 1;
+    transform: translate3d(0, -48px, 60px) rotateX(36deg) rotateZ(-8deg) scale(1.12);
+  }
+  38% {
+    opacity: 1;
+    transform: translate3d(-8px, -118px, 120px) rotateX(68deg) rotateZ(-16deg) scale(1.22);
+  }
+  66% {
+    opacity: 0.96;
+    transform: translate3d(10px, -195px, 150px) rotateX(128deg) rotateZ(-24deg) scale(1.16);
+  }
+  90% {
+    opacity: 0.52;
+    transform: translate3d(18px, -290px, 90px) rotateX(185deg) rotateZ(-34deg) scale(0.92);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(24px, -360px, 0px) rotateX(220deg) rotateZ(-42deg) scale(0.65);
+  }
+}
+
+@keyframes tfDustBurst {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) translate3d(0, 0, 0) scale(0.25);
+  }
+  12% {
+    opacity: 0.96;
+    transform: translate(-50%, -50%) translate3d(calc(var(--dust-dx) * 0.65), calc(var(--dust-dy) * 0.65), 0) scale(1.15);
+  }
+  66% {
+    opacity: 0.72;
+    transform: translate(-50%, -50%) translate3d(var(--dust-dx), calc(var(--dust-dy) - 24px), 0) scale(1.45);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) translate3d(calc(var(--dust-dx) * 1.25), calc(var(--dust-dy) - 48px), 0) scale(1.75);
+  }
+}
+
+@keyframes tfShardFly {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) translate3d(0, 0, 0) rotate(0deg) scale(0.35);
+  }
+  11% {
+    opacity: 1;
+    transform: translate(-50%, -50%) translate3d(calc(var(--shard-dx) * 0.45), calc(var(--shard-dy) * 0.55), 0) rotate(calc(var(--shard-rot) * 0.4)) scale(1.15);
+  }
+  64% {
+    opacity: 1;
+    transform: translate(-50%, -50%) translate3d(var(--shard-dx), var(--shard-dy), 0) rotate(var(--shard-rot)) scale(1.05);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) translate3d(calc(var(--shard-dx) * 1.3), calc(var(--shard-dy) + 55px), 0) rotate(calc(var(--shard-rot) * 1.45)) scale(0.6);
+  }
+}
+
+/* ===== Saitama Normal Punch (Capture) & Sonic Dash (Regular Move) — Volumetric 3D Depth ===== */
+@keyframes snpGround {
+  0% {
+    opacity: 0;
+    transform: perspective(480px) rotateX(64deg) scale(0.24);
+  }
+  24% {
+    opacity: 1;
+    transform: perspective(480px) rotateX(64deg) scale(1.08);
+  }
+  100% {
+    opacity: 0;
+    transform: perspective(480px) rotateX(64deg) scale(1.62);
+  }
+}
+
+@keyframes snpRing {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.25);
+  }
+  24% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1.1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(2.15);
+  }
+}
+
+@keyframes snpStarburst {
+  0% {
+    opacity: 0;
+    transform: perspective(500px) rotateX(32deg) rotateY(-10deg) rotateZ(-25deg) scale(0.22);
+  }
+  22% {
+    opacity: 1;
+    transform: perspective(500px) rotateX(22deg) rotateY(8deg) rotateZ(8deg) scale(1.22);
+  }
+  58% {
+    opacity: 0.86;
+    transform: perspective(500px) rotateX(16deg) rotateY(12deg) rotateZ(18deg) scale(1.06);
+  }
+  100% {
+    opacity: 0;
+    transform: perspective(500px) rotateX(12deg) rotateY(16deg) rotateZ(28deg) scale(1.38);
+  }
+}
+
+@keyframes snpFist {
+  0% {
+    opacity: 0;
+    transform: translateX(-65%) scale(0.7);
+  }
+  25% {
+    opacity: 1;
+    transform: translateX(12%) scale(1.24);
+  }
+  62% {
+    opacity: 0.9;
+    transform: translateX(4%) scale(1.05);
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(18%) scale(0.8);
+  }
+}
+
+@keyframes sdashGround {
+  0% {
+    opacity: 0.95;
+    transform: perspective(440px) rotateX(64deg) scale(0.32);
+  }
+  45% {
+    opacity: 0.85;
+    transform: perspective(440px) rotateX(64deg) scale(1.08);
+  }
+  100% {
+    opacity: 0;
+    transform: perspective(440px) rotateX(64deg) scale(1.52);
+  }
+}
+
+@keyframes sdashPuff {
+  0% {
+    opacity: 0.95;
+    transform: perspective(440px) rotateX(48deg) scale(0.35);
+  }
+  100% {
+    opacity: 0;
+    transform: perspective(440px) rotateX(58deg) scale(1.65);
+  }
+}
+
+@keyframes sdashStreak {
+  0% {
+    opacity: 0;
+    transform: scaleX(0.15);
+    transform-origin: 0% 50%;
+  }
+  30% {
+    opacity: 0.95;
+    transform: scaleX(1);
+    transform-origin: 0% 50%;
+  }
+  100% {
+    opacity: 0;
+    transform: scaleX(1.06) scaleY(0.2);
+    transform-origin: 100% 50%;
+  }
+}
+
+.piece-sprite.piece-punch-delayed {
+  animation: pieceDelayedPunch 4100ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-sp-vignette {
+  animation: spVignette 5000ms ease-out forwards;
+}
+
+.animate-sp-impact-flash {
+  animation: spImpactFlash 5000ms ease-out forwards;
+}
+
+.animate-sp-speedlines {
+  animation: spSpeedlines 5000ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-sp-charge-ring {
+  animation: spChargeRing 5000ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-sp-impact-crater {
+  animation: spImpactCrater 5000ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-sp-windup-halo {
+  animation: spWindupHalo 5000ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-sp-series-callout {
+  animation: spSeriesCallout 5000ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-sp-fist {
+  animation: spFistStrike 5000ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-sp-origin-burst {
+  animation: spOriginBurst 5000ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-sp-cone {
+  animation: spConeBlast 5000ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-sp-shock-arc {
+  animation: spShockArcFly 1600ms cubic-bezier(0.12, 0.85, 0.25, 1) both;
+}
+
+.animate-sp-debris {
+  animation: spDebrisShoot 1550ms cubic-bezier(0.12, 0.85, 0.25, 1) both;
+}
+
+.animate-sp-tile {
+  animation: spTileImpact 1650ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-sp-banner {
+  animation: spBannerReveal 5000ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-tf-hand-shove {
+  animation: tfHandShove 2750ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-tf-hand-ring {
+  animation: tfHandRing 2650ms ease-out forwards;
+}
+
+.animate-tf-hand-crater-svg {
+  animation: tfHandCraterSvg 2680ms ease-out forwards;
+}
+
+.animate-tf-hand-chip {
+  animation: tfHandChip 900ms cubic-bezier(0.18, 0.85, 0.28, 1) forwards;
+}
+
+.animate-tf-crack-travel {
+  stroke-dasharray: 100;
+  animation: tfCrackTravel 1100ms linear both;
+}
+
+.animate-tf-crack-spall {
+  animation: tfCrackSpall 180ms ease-out both;
+}
+
+.animate-tf-fracture-fade {
+  animation: tfFractureFade 2680ms ease-out forwards;
+}
+
+.animate-tf-banner {
+  animation: tfBannerReveal 3250ms cubic-bezier(0.16, 1, 0.3, 1) 2560ms both;
+}
+
+.animate-tf-impact-flash {
+  animation: tfImpactFlash 3300ms ease-out 2480ms both;
+}
+
+.animate-tf-speedlines {
+  animation: tfSpeedlines 3250ms cubic-bezier(0.16, 1, 0.3, 1) 2480ms both;
+}
+
+.animate-tf-crater {
+  animation: tfCraterReveal 3350ms ease-out 2490ms both;
+}
+
+.animate-tf-slab-flip {
+  animation: tfSlabFlip3d 3250ms cubic-bezier(0.18, 0.85, 0.28, 1) 2490ms both;
+}
+
+.animate-tf-dust {
+  animation: tfDustBurst 3150ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-tf-shard {
+  animation: tfShardFly 3150ms cubic-bezier(0.18, 0.85, 0.28, 1) both;
+}
+
+.animate-snp-ground {
+  animation: snpGround 620ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-snp-ring {
+  animation: snpRing 600ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-snp-starburst {
+  animation: snpStarburst 600ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-snp-fist {
+  animation: snpFist 560ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-sdash-ground {
+  animation: sdashGround 420ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-sdash-puff {
+  animation: sdashPuff 400ms ease-out forwards;
+}
+
+.animate-sdash-streak {
+  animation: sdashStreak 400ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* ===== Gojo, Sukuna & DIO Regular Move / Capture & DIO Time-Skip Screen Animations ===== */
+@keyframes gojoWarpOriginPlane {
+  0% {
+    opacity: 0.95;
+    transform: perspective(440px) rotateX(62deg) scale(1.18);
+  }
+  45% {
+    opacity: 0.85;
+    transform: perspective(440px) rotateX(64deg) scale(0.54);
+  }
+  100% {
+    opacity: 0;
+    transform: perspective(440px) rotateX(68deg) scale(0.12);
+  }
+}
+
+@keyframes gojoWarpOrigin {
+  0% {
+    opacity: 0.96;
+    transform: perspective(460px) rotateX(48deg) rotateZ(0deg) scale(1.2);
+  }
+  45% {
+    opacity: 0.85;
+    transform: perspective(460px) rotateX(56deg) rotateZ(-90deg) scale(0.45);
+  }
+  100% {
+    opacity: 0;
+    transform: perspective(460px) rotateX(64deg) rotateZ(-180deg) scale(0.12);
+  }
+}
+
+@keyframes gojoWarpStreak {
+  0% {
+    opacity: 0;
+    transform: scaleX(0.12);
+    transform-origin: 0% 50%;
+  }
+  28% {
+    opacity: 1;
+    transform: scaleX(1);
+    transform-origin: 0% 50%;
+  }
+  100% {
+    opacity: 0;
+    transform: scaleX(1.06) scaleY(0.2);
+    transform-origin: 100% 50%;
+  }
+}
+
+@keyframes gojoMoveGround {
+  0%,
+  12% {
+    opacity: 0;
+    transform: perspective(460px) rotateX(64deg) scale(0.28);
+  }
+  44% {
+    opacity: 1;
+    transform: perspective(460px) rotateX(64deg) scale(1.06);
+  }
+  100% {
+    opacity: 0;
+    transform: perspective(460px) rotateX(64deg) scale(1.48);
+  }
+}
+
+@keyframes gojoWarpArrival {
+  0%,
+  16% {
+    opacity: 0;
+    transform: perspective(480px) rotateX(34deg) rotateZ(-28deg) scale(0.25);
+  }
+  48% {
+    opacity: 1;
+    transform: perspective(480px) rotateX(22deg) rotateZ(12deg) scale(1.12);
+  }
+  100% {
+    opacity: 0;
+    transform: perspective(480px) rotateX(16deg) rotateZ(36deg) scale(1.48);
+  }
+}
+
+@keyframes gojoCapGround {
+  0% {
+    opacity: 0;
+    transform: perspective(480px) rotateX(64deg) scale(0.24);
+  }
+  24% {
+    opacity: 1;
+    transform: perspective(480px) rotateX(64deg) scale(1.08);
+  }
+  100% {
+    opacity: 0;
+    transform: perspective(480px) rotateX(64deg) scale(1.62);
+  }
+}
+
+@keyframes gojoCapRing {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.25);
+  }
+  24% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1.14);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(2.15);
+  }
+}
+
+@keyframes gojoCapVortex {
+  0% {
+    opacity: 0;
+    transform: perspective(500px) rotateX(48deg) rotateY(-14deg) rotateZ(-40deg) scale(1.34);
+  }
+  30% {
+    opacity: 0.96;
+    transform: perspective(500px) rotateX(42deg) rotateY(10deg) rotateZ(80deg) scale(0.92);
+  }
+  100% {
+    opacity: 0;
+    transform: perspective(500px) rotateX(56deg) rotateY(22deg) rotateZ(230deg) scale(0.25);
+  }
+}
+
+@keyframes gojoCapBurst {
+  0% {
+    opacity: 0;
+    transform: perspective(500px) rotateX(32deg) rotateZ(-20deg) scale(0.22);
+  }
+  24% {
+    opacity: 1;
+    transform: perspective(500px) rotateX(22deg) rotateZ(10deg) scale(1.2);
+  }
+  60% {
+    opacity: 0.86;
+    transform: perspective(500px) rotateX(16deg) rotateZ(22deg) scale(1.04);
+  }
+  100% {
+    opacity: 0;
+    transform: perspective(500px) rotateX(12deg) rotateZ(34deg) scale(1.38);
+  }
+}
+
+@keyframes gojoCapFlare {
+  0% {
+    opacity: 0;
+    transform: scaleX(0.2) scaleY(0.4);
+  }
+  26% {
+    opacity: 1;
+    transform: scaleX(1.22) scaleY(1.08);
+  }
+  100% {
+    opacity: 0;
+    transform: scaleX(1.55) scaleY(0.2);
+  }
+}
+
+@keyframes sukunaMoveGround {
+  0% {
+    opacity: 0.92;
+    transform: perspective(460px) rotateX(64deg) scale(0.32);
+  }
+  42% {
+    opacity: 0.9;
+    transform: perspective(460px) rotateX(64deg) scale(1.08);
+  }
+  100% {
+    opacity: 0;
+    transform: perspective(460px) rotateX(64deg) scale(1.52);
+  }
+}
+
+@keyframes sukunaStepOrigin {
+  0% {
+    opacity: 0.95;
+    transform: perspective(460px) rotateX(44deg) rotateZ(0deg) scale(0.4);
+  }
+  42% {
+    opacity: 0.85;
+    transform: perspective(460px) rotateX(38deg) rotateZ(22deg) scale(1.18);
+  }
+  100% {
+    opacity: 0;
+    transform: perspective(460px) rotateX(50deg) rotateZ(38deg) scale(1.55);
+  }
+}
+
+@keyframes sukunaStepStreak {
+  0% {
+    opacity: 0;
+    transform: scaleX(0.15) scaleY(1.3);
+    transform-origin: 0% 50%;
+  }
+  26% {
+    opacity: 1;
+    transform: scaleX(1) scaleY(1);
+    transform-origin: 0% 50%;
+  }
+  100% {
+    opacity: 0;
+    transform: scaleX(1.08) scaleY(0.18);
+    transform-origin: 100% 50%;
+  }
+}
+
+@keyframes sukunaStepArrive {
+  0%,
+  18% {
+    opacity: 0;
+    transform: perspective(460px) rotateX(30deg) scale(0.35);
+  }
+  45% {
+    opacity: 1;
+    transform: perspective(460px) rotateX(18deg) scale(1.15);
+  }
+  100% {
+    opacity: 0;
+    transform: perspective(460px) rotateX(12deg) scale(1.45);
+  }
+}
+
+@keyframes sukunaCapGround {
+  0% {
+    opacity: 0;
+    transform: perspective(480px) rotateX(64deg) scale(0.24);
+  }
+  24% {
+    opacity: 1;
+    transform: perspective(480px) rotateX(64deg) scale(1.08);
+  }
+  100% {
+    opacity: 0;
+    transform: perspective(480px) rotateX(64deg) scale(1.62);
+  }
+}
+
+@keyframes sukunaCapBurst {
+  0% {
+    opacity: 0;
+    transform: perspective(500px) rotateX(32deg) rotateZ(-15deg) scale(0.25);
+  }
+  24% {
+    opacity: 1;
+    transform: perspective(500px) rotateX(22deg) rotateZ(8deg) scale(1.24);
+  }
+  65% {
+    opacity: 0.82;
+    transform: perspective(500px) rotateX(16deg) rotateZ(14deg) scale(1.06);
+  }
+  100% {
+    opacity: 0;
+    transform: perspective(500px) rotateX(12deg) rotateZ(22deg) scale(1.36);
+  }
+}
+
+@keyframes sukunaSlashA {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.35) rotate(-14deg);
+  }
+  20% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1.18) rotate(2deg);
+  }
+  65% {
+    opacity: 0.92;
+    transform: translate(-50%, -50%) scale(1.08) rotate(4deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(1.3) rotate(6deg);
+  }
+}
+
+@keyframes sukunaSlashB {
+  0%,
+  12% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.35) rotate(14deg);
+  }
+  32% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1.2) rotate(-2deg);
+  }
+  72% {
+    opacity: 0.9;
+    transform: translate(-50%, -50%) scale(1.08) rotate(-4deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(1.32) rotate(-6deg);
+  }
+}
+
+@keyframes sukunaKanji {
+  0%,
+  10% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(1.65);
+  }
+  28% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+  70% {
+    opacity: 0.92;
+    transform: translate(-50%, -50%) scale(1.04);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(1.22);
+  }
+}
+
+@keyframes dioTsVoidImplode {
+  0% {
+    opacity: 0.95;
+    transform: scale(1.18);
+  }
+  45% {
+    opacity: 0.85;
+    transform: scale(0.62);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.08);
+  }
+}
+
+@keyframes dioTsGyroOut {
+  0% {
+    opacity: 0.96;
+    transform: perspective(500px) rotateX(52deg) rotateY(-18deg) rotateZ(0deg) scale(1.12);
+  }
+  50% {
+    opacity: 0.82;
+    transform: perspective(500px) rotateX(58deg) rotateY(14deg) rotateZ(-115deg) scale(0.58);
+  }
+  100% {
+    opacity: 0;
+    transform: perspective(500px) rotateX(64deg) rotateY(28deg) rotateZ(-220deg) scale(0.16);
+  }
+}
+
+@keyframes dioTsRift {
+  0% {
+    opacity: 1;
+    transform: scaleX(1) scaleY(1.35);
+  }
+  38% {
+    opacity: 0.9;
+    transform: scaleX(1) scaleY(0.85);
+  }
+  100% {
+    opacity: 0;
+    transform: scaleX(0.35) scaleY(0.08);
+  }
+}
+
+@keyframes dioTsRiftShards {
+  0% {
+    opacity: 0;
+    transform: scaleY(0.4);
+  }
+  20% {
+    opacity: 1;
+    transform: scaleY(1.15);
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(14%) scaleY(1.45);
+  }
+}
+
+@keyframes dioTsGroundPlane {
+  0% {
+    opacity: 0;
+    transform: perspective(480px) rotateX(64deg) scale(0.28);
+  }
+  24% {
+    opacity: 1;
+    transform: perspective(480px) rotateX(64deg) scale(1.06);
+  }
+  100% {
+    opacity: 0;
+    transform: perspective(480px) rotateX(64deg) scale(1.48);
+  }
+}
+
+@keyframes dioTsCoreBloom {
+  0% {
+    opacity: 0;
+    transform: scale(0.2);
+  }
+  18% {
+    opacity: 1;
+    transform: scale(1.18);
+  }
+  58% {
+    opacity: 0.65;
+    transform: scale(0.95);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.32);
+  }
+}
+
+@keyframes dioTsGearOuter {
+  0% {
+    opacity: 0;
+    transform: perspective(520px) rotateX(34deg) rotateY(-12deg) rotateZ(-35deg) scale(0.38);
+  }
+  24% {
+    opacity: 1;
+    transform: perspective(520px) rotateX(26deg) rotateY(6deg) rotateZ(12deg) scale(1.06);
+  }
+  72% {
+    opacity: 0.88;
+    transform: perspective(520px) rotateX(22deg) rotateY(10deg) rotateZ(42deg) scale(1.12);
+  }
+  100% {
+    opacity: 0;
+    transform: perspective(520px) rotateX(18deg) rotateY(16deg) rotateZ(68deg) scale(1.26);
+  }
+}
+
+@keyframes dioTsClockInner {
+  0% {
+    opacity: 0;
+    transform: perspective(520px) rotateX(24deg) rotateZ(45deg) scale(0.32);
+  }
+  26% {
+    opacity: 1;
+    transform: perspective(520px) rotateX(18deg) rotateZ(0deg) scale(1.04);
+  }
+  70% {
+    opacity: 0.92;
+    transform: perspective(520px) rotateX(14deg) rotateZ(-36deg) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: perspective(520px) rotateX(10deg) rotateZ(-65deg) scale(1.16);
+  }
+}
+
+@keyframes dioTsShardsFg {
+  0% {
+    opacity: 0;
+    transform: scale(0.45) rotate(-18deg);
+  }
+  22% {
+    opacity: 1;
+    transform: scale(1.06) rotate(4deg);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.48) rotate(22deg);
+  }
+}
+
+@keyframes dioCapGround {
+  0% {
+    opacity: 0;
+    transform: perspective(480px) rotateX(64deg) scale(0.24);
+  }
+  24% {
+    opacity: 1;
+    transform: perspective(480px) rotateX(64deg) scale(1.08);
+  }
+  100% {
+    opacity: 0;
+    transform: perspective(480px) rotateX(64deg) scale(1.62);
+  }
+}
+
+@keyframes dioCapHalo {
+  0% {
+    opacity: 0;
+    transform: perspective(500px) rotateX(34deg) rotateY(-12deg) rotateZ(-28deg) scale(0.24);
+  }
+  24% {
+    opacity: 1;
+    transform: perspective(500px) rotateX(24deg) rotateY(8deg) rotateZ(10deg) scale(1.14);
+  }
+  64% {
+    opacity: 0.9;
+    transform: perspective(500px) rotateX(18deg) rotateY(12deg) rotateZ(24deg) scale(1.06);
+  }
+  100% {
+    opacity: 0;
+    transform: perspective(500px) rotateX(14deg) rotateY(16deg) rotateZ(42deg) scale(1.36);
+  }
+}
+
+@keyframes dioCapCone {
+  0% {
+    opacity: 0;
+    transform: translateX(-28%) scale(0.5);
+  }
+  24% {
+    opacity: 1;
+    transform: translateX(8%) scale(1.08);
+  }
+  70% {
+    opacity: 0.72;
+    transform: translateX(18%) scale(1.16);
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(28%) scale(1.26);
+  }
+}
+
+@keyframes dioCapRing {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.28);
+  }
+  24% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1.15);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(2.15);
+  }
+}
+
+@keyframes dioCapBurst {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.22) rotate(-22deg);
+  }
+  24% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1.24) rotate(8deg);
+  }
+  62% {
+    opacity: 0.86;
+    transform: translate(-50%, -50%) scale(1.06) rotate(18deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(1.4) rotate(28deg);
+  }
+}
+
+@keyframes dioMudaStamp {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -20%) scale(0.45) rotate(-10deg);
+  }
+  24% {
+    opacity: 1;
+    transform: translate(-50%, -65%) scale(1.18) rotate(-6deg);
+  }
+  72% {
+    opacity: 0.96;
+    transform: translate(-50%, -82%) scale(1.05) rotate(-4deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -115%) scale(1.22) rotate(-2deg);
+  }
+}
+
+/* DIO Full-Screen Time Skip (400ms): Flash -> Brief Blacken -> ~0.2s Greyscale Screen Filter */
+@keyframes dioTsFlash {
+  0% {
+    opacity: 0;
+  }
+  8% {
+    opacity: 0.92;
+  }
+  20% {
+    opacity: 0.18;
+  }
+  26%,
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes dioTsBlacken {
+  0%,
+  12% {
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.92;
+  }
+  30% {
+    opacity: 0.88;
+  }
+  38%,
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes dioTsGreyscale {
+  0%,
+  30% {
+    opacity: 0;
+  }
+  35% {
+    opacity: 1;
+  }
+  85% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+.animate-gojo-warp-origin-plane {
+  animation: gojoWarpOriginPlane 440ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-gojo-warp-origin {
+  animation: gojoWarpOrigin 420ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-gojo-warp-streak {
+  animation: gojoWarpStreak 420ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-gojo-move-ground {
+  animation: gojoMoveGround 460ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-gojo-warp-arrival {
+  animation: gojoWarpArrival 450ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-gojo-cap-ground {
+  animation: gojoCapGround 640ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-gojo-cap-ring {
+  animation: gojoCapRing 620ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-gojo-cap-vortex {
+  animation: gojoCapVortex 600ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-gojo-cap-burst {
+  animation: gojoCapBurst 620ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-gojo-cap-flare {
+  animation: gojoCapFlare 560ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-sukuna-move-ground {
+  animation: sukunaMoveGround 450ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-sukuna-step-origin {
+  animation: sukunaStepOrigin 420ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-sukuna-step-streak {
+  animation: sukunaStepStreak 420ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-sukuna-step-arrive {
+  animation: sukunaStepArrive 440ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-sukuna-cap-ground {
+  animation: sukunaCapGround 640ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-sukuna-cap-burst {
+  animation: sukunaCapBurst 620ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-sukuna-slash-a {
+  animation: sukunaSlashA 600ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-sukuna-slash-b {
+  animation: sukunaSlashB 620ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-sukuna-kanji {
+  animation: sukunaKanji 620ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-dio-ts-void-implode {
+  animation: dioTsVoidImplode 420ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-dio-ts-gyro-out {
+  animation: dioTsGyroOut 460ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-dio-ts-rift {
+  animation: dioTsRift 340ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-dio-ts-rift-shards {
+  animation: dioTsRiftShards 420ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-dio-ts-ground-plane {
+  animation: dioTsGroundPlane 540ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-dio-ts-core-bloom {
+  animation: dioTsCoreBloom 500ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-dio-ts-gear-outer {
+  animation: dioTsGearOuter 560ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-dio-ts-clock-inner {
+  animation: dioTsClockInner 540ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-dio-ts-shards-fg {
+  animation: dioTsShardsFg 520ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-dio-cap-ground {
+  animation: dioCapGround 660ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-dio-cap-halo {
+  animation: dioCapHalo 660ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-dio-cap-cone {
+  animation: dioCapCone 620ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-dio-cap-ring {
+  animation: dioCapRing 640ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-dio-cap-burst {
+  animation: dioCapBurst 640ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-dio-muda-stamp {
+  animation: dioMudaStamp 660ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-dio-ts-flash {
+  animation: dioTsFlash 400ms linear forwards;
+}
+
+.animate-dio-ts-blacken {
+  animation: dioTsBlacken 400ms linear forwards;
+}
+
+.animate-dio-ts-greyscale {
+  animation: dioTsGreyscale 400ms linear forwards;
+}
+
+/* ===== DIO Killer Move: ROAD ROLLER DA! (5040ms synced to road_roller_29e19772.mp4) ===== */
+@keyframes rrVignette {
+  0% {
+    opacity: 0;
+  }
+  8% {
+    opacity: 0.9;
+  }
+  78% {
+    opacity: 0.92;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes rrFlash {
+  0%,
+  53.6% {
+    opacity: 0;
+  }
+  54.4% {
+    opacity: 1;
+  }
+  57.2% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes rrSpeedlines {
+  0% {
+    opacity: 0;
+    transform: scale(1.42);
+  }
+  10% {
+    opacity: 1;
+    transform: scale(1.24);
+  }
+  52% {
+    opacity: 1;
+    transform: scale(0.95);
+  }
+  55% {
+    opacity: 1;
+    transform: scale(1.16);
+  }
+  78% {
+    opacity: 0.9;
+    transform: scale(0.96);
+  }
+  92%,
+  100% {
+    opacity: 0;
+    transform: scale(1.06);
+  }
+}
+
+@keyframes rrTakeoffRing {
+  0% {
+    opacity: 0;
+    transform: scale(0.3);
+  }
+  4% {
+    opacity: 1;
+    transform: scale(1.1);
+  }
+  14% {
+    opacity: 0;
+    transform: scale(2.1);
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes rrReturnRing {
+  0%,
+  90% {
+    opacity: 0;
+    transform: scale(1.9);
+  }
+  93.5% {
+    opacity: 1;
+    transform: scale(1.05);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(2.15);
+  }
+}
+
+@keyframes rrDioFlight {
+  0% {
+    opacity: 1;
+    transform: translateY(0%) scale(1);
+  }
+  3% {
+    opacity: 1;
+    transform: translateY(14%) scale(1.12, 0.84);
+  }
+  7.5% {
+    opacity: 1;
+    transform: translateY(-230%) scale(0.92, 1.18);
+  }
+  15.5% {
+    opacity: 0;
+    transform: translateY(-920%) scale(1.25);
+  }
+  81% {
+    opacity: 0;
+    transform: translateY(-760%) scale(1.2);
+  }
+  87% {
+    opacity: 1;
+    transform: translateY(-240%) scale(0.94, 1.14);
+  }
+  92.5% {
+    opacity: 1;
+    transform: translateY(8%) scale(1.1, 0.88);
+  }
+  95.5% {
+    opacity: 1;
+    transform: translateY(0%) scale(1);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0%) scale(1);
+  }
+}
+
+@keyframes rrShadow {
+  0%,
+  12% {
+    opacity: 0;
+    transform: scale(0.25);
+  }
+  46% {
+    opacity: 0.65;
+    transform: scale(0.82);
+  }
+  54% {
+    opacity: 0.95;
+    transform: scale(1.08);
+  }
+  78% {
+    opacity: 0.72;
+    transform: scale(1.04);
+  }
+  85%,
+  100% {
+    opacity: 0;
+    transform: scale(0.9);
+  }
+}
+
+@keyframes rrReticle {
+  0%,
+  8% {
+    opacity: 0;
+    transform: scale(1);
+  }
+  16% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  53.8% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  57%,
+  100% {
+    opacity: 0;
+    transform: scale(1);
+  }
+}
+
+@keyframes rrCrater {
+  0%,
+  53.8% {
+    opacity: 0;
+    transform: scale(0.22);
+  }
+  55.2% {
+    opacity: 1;
+    transform: scale(1.08);
+  }
+  76% {
+    opacity: 0.94;
+    transform: scale(1);
+  }
+  85%,
+  100% {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+
+@keyframes rrDebris {
+  0%,
+  53.8% {
+    opacity: 0;
+    transform: translate(-50%, -50%) translate3d(0, 0, 0) scale(0.3);
+  }
+  56.5% {
+    opacity: 1;
+    transform: translate(-50%, -50%) translate3d(calc(var(--rr-dx) * 0.55), calc(var(--rr-dy) * 0.55), 0) rotate(calc(var(--rr-rot) * 0.4)) scale(1.15);
+  }
+  72% {
+    opacity: 0.92;
+    transform: translate(-50%, -50%) translate3d(var(--rr-dx), var(--rr-dy), 0) rotate(var(--rr-rot)) scale(1);
+  }
+  82%,
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) translate3d(calc(var(--rr-dx) * 1.2), calc(var(--rr-dy) * 1.25), 0) rotate(calc(var(--rr-rot) * 1.3)) scale(0.5);
+  }
+}
+
+@keyframes rrMachineDrop {
+  0%,
+  46.5% {
+    opacity: 0;
+    transform: translateY(-480%) scale(1.28) rotate(-8deg);
+  }
+  48% {
+    opacity: 1;
+    transform: translateY(-360%) scale(1.24) rotate(-6deg);
+  }
+  51.5% {
+    opacity: 1;
+    transform: translateY(-195%) scale(1.14) rotate(-2deg);
+  }
+  53.2% {
+    opacity: 1;
+    transform: translateY(-65%) scale(1.06, 1.08) rotate(1deg);
+  }
+  54.4% {
+    opacity: 1;
+    transform: translateY(4%) scale(1.12, 0.86) rotate(2deg);
+  }
+  56.2% {
+    opacity: 1;
+    transform: translateY(-9%) scale(1.01, 1.05) rotate(-1.5deg);
+  }
+  58.5% {
+    opacity: 1;
+    transform: translateY(2%) scale(1.05, 0.95) rotate(1deg);
+  }
+  61.5% {
+    opacity: 1;
+    transform: translate(-2%, 0%) scale(1.01) rotate(-1.5deg);
+  }
+  64.5% {
+    opacity: 1;
+    transform: translate(2%, -2%) scale(1.02) rotate(1.5deg);
+  }
+  67.5% {
+    opacity: 1;
+    transform: translate(-1.5%, 1.5%) scale(1.01) rotate(-1deg);
+  }
+  70.5% {
+    opacity: 1;
+    transform: translate(1%, -1%) scale(1) rotate(0.5deg);
+  }
+  76% {
+    opacity: 1;
+    transform: translateY(0%) scale(1) rotate(0deg);
+  }
+  81.5% {
+    opacity: 0;
+    transform: translateY(-20%) scale(0.9);
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes rrBanner {
+  0%,
+  6% {
+    opacity: 0;
+    transform: translateY(-10px) scale(1);
+  }
+  12% {
+    opacity: 1;
+    transform: translateY(0px) scale(1);
+  }
+  54.4% {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+  78% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  86%,
+  100% {
+    opacity: 0;
+    transform: translateY(-6px) scale(1);
+  }
+}
+
+@keyframes pieceRoadRollerCrush {
+  0%,
+  70% {
+    opacity: 1;
+    filter: none;
+  }
+  76% {
+    opacity: 1;
+    filter: brightness(1.4) drop-shadow(0 0 8px #facc15);
+  }
+  77.5% {
+    opacity: 1;
+    filter: brightness(2.8) contrast(1.4) drop-shadow(0 0 18px #facc15);
+  }
+  88% {
+    opacity: 0.4;
+    filter: brightness(2.2) blur(2px);
+  }
+  100% {
+    opacity: 0;
+    filter: blur(4px);
+  }
+}
+
+.piece-sprite.piece-roadroller-delayed {
+  animation: pieceRoadRollerCrush 3550ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-rr-vignette {
+  animation: rrVignette 5040ms linear forwards;
+}
+
+.animate-rr-flash {
+  animation: rrFlash 5040ms linear forwards;
+}
+
+.animate-rr-speedlines {
+  animation: rrSpeedlines 5040ms linear forwards;
+}
+
+.animate-rr-takeoff-ring {
+  animation: rrTakeoffRing 5040ms ease-out forwards;
+}
+
+.animate-rr-return-ring {
+  animation: rrReturnRing 5040ms ease-out forwards;
+}
+
+.animate-rr-dio-flight {
+  animation: rrDioFlight 5040ms linear forwards;
+}
+
+.animate-rr-shadow {
+  animation: rrShadow 5040ms linear forwards;
+}
+
+.animate-rr-reticle {
+  animation: rrReticle 5040ms linear forwards;
+}
+
+.animate-rr-crater {
+  animation: rrCrater 5040ms linear forwards;
+}
+
+.animate-rr-debris {
+  animation: rrDebris 5040ms linear forwards;
+}
+
+.animate-rr-machine {
+  animation: rrMachineDrop 5040ms linear forwards;
+}
+
+.animate-rr-banner {
+  animation: rrBanner 5040ms ease-out forwards;
+}
+
+/* ===== Sukuna: Cleave (2.50s Synced 3-Way Piece Slice — Impact at 0.90s = 36%) ===== */
+@keyframes cleaveBackdrop {
+  0% {
+    opacity: 0;
+  }
+  12% {
+    opacity: 0.72;
+  }
+  34% {
+    opacity: 0.85;
+  }
+  37% {
+    opacity: 1;
+  }
+  70% {
+    opacity: 0.55;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes cleaveOriginAura {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.45);
+  }
+  12% {
+    opacity: 0.9;
+    transform: translate(-50%, -50%) scale(1.05);
+  }
+  35% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1.28);
+  }
+  44% {
+    opacity: 0.55;
+    transform: translate(-50%, -50%) scale(1.55);
+  }
+  65%,
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(1.7);
+  }
+}
+
+@keyframes cleaveRayStreak {
+  0%,
+  31% {
+    opacity: 0;
+    clip-path: inset(0 100% 0 0);
+  }
+  35% {
+    opacity: 1;
+    clip-path: inset(0 0% 0 0);
+  }
+  42% {
+    opacity: 0.95;
+    clip-path: inset(0 0% 0 40%);
+  }
+  49%,
+  100% {
+    opacity: 0;
+    clip-path: inset(0 0% 0 100%);
+  }
+}
+
+@keyframes cleaveKanji {
+  0% {
+    opacity: 0;
+    transform: scale(1.35);
+  }
+  14% {
+    opacity: 0.42;
+    transform: scale(1.02);
+  }
+  35% {
+    opacity: 0.6;
+    transform: scale(1);
+  }
+  37% {
+    opacity: 0.95;
+    transform: scale(1.16);
+  }
+  72% {
+    opacity: 0.35;
+    transform: scale(1.08);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.95);
+  }
+}
+
+@keyframes cleaveHairline1 {
+  0%,
+  4% {
+    opacity: 0;
+    stroke-dasharray: 160;
+    stroke-dashoffset: 160;
+  }
+  15% {
+    opacity: 0.85;
+    stroke-dasharray: 160;
+    stroke-dashoffset: 0;
+  }
+  34% {
+    opacity: 1;
+    stroke-dasharray: 160;
+    stroke-dashoffset: 0;
+  }
+  37%,
+  100% {
+    opacity: 0;
+    stroke-dasharray: 160;
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes cleaveHairline2 {
+  0%,
+  10% {
+    opacity: 0;
+    stroke-dasharray: 160;
+    stroke-dashoffset: 160;
+  }
+  21% {
+    opacity: 0.85;
+    stroke-dasharray: 160;
+    stroke-dashoffset: 0;
+  }
+  34% {
+    opacity: 1;
+    stroke-dasharray: 160;
+    stroke-dashoffset: 0;
+  }
+  37%,
+  100% {
+    opacity: 0;
+    stroke-dasharray: 160;
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes cleaveSlash1 {
+  0%,
+  34.5% {
+    opacity: 0;
+    transform: translate(-30%, 9%) scaleX(0.15) scaleY(0.4);
+  }
+  36.5% {
+    opacity: 1;
+    transform: translate(0%, 0%) scaleX(1.08) scaleY(1.12);
+  }
+  44% {
+    opacity: 0.92;
+    transform: translate(8%, -2.5%) scaleX(1.12) scaleY(0.85);
+  }
+  56%,
+  100% {
+    opacity: 0;
+    transform: translate(16%, -5%) scaleX(1.18) scaleY(0.2);
+  }
+}
+
+@keyframes cleaveSlash2 {
+  0%,
+  35.5% {
+    opacity: 0;
+    transform: translate(30%, -9%) scaleX(0.15) scaleY(0.4);
+  }
+  37.8% {
+    opacity: 1;
+    transform: translate(0%, 0%) scaleX(1.08) scaleY(1.12);
+  }
+  46% {
+    opacity: 0.92;
+    transform: translate(-8%, 2.5%) scaleX(1.12) scaleY(0.85);
+  }
+  58%,
+  100% {
+    opacity: 0;
+    transform: translate(-16%, 5%) scaleX(1.18) scaleY(0.2);
+  }
+}
+
+@keyframes cleaveImpactFlash {
+  0%,
+  35% {
+    opacity: 0;
+    transform: scale(0.2);
+  }
+  36.8% {
+    opacity: 1;
+    transform: scale(1.22);
+  }
+  44% {
+    opacity: 0.45;
+    transform: scale(1.45);
+  }
+  54%,
+  100% {
+    opacity: 0;
+    transform: scale(1.6);
+  }
+}
+
+@keyframes cleaveImpactRing {
+  0%,
+  35% {
+    opacity: 0;
+    transform: scale(0.25);
+  }
+  37% {
+    opacity: 0.95;
+    transform: scale(0.85);
+  }
+  55% {
+    opacity: 0.45;
+    transform: scale(1.55);
+  }
+  68%,
+  100% {
+    opacity: 0;
+    transform: scale(1.95);
+  }
+}
+
+@keyframes cleaveShardBurst {
+  0%,
+  35.5% {
+    opacity: 0;
+    transform: translate(-50%, -50%) translate3d(0, 0, 0) rotate(0deg) scale(0.3);
+  }
+  38% {
+    opacity: 1;
+    transform: translate(-50%, -50%) translate3d(calc(var(--cleave-dx) * 0.32), calc(var(--cleave-dy) * 0.32), 0) rotate(calc(var(--cleave-rot) * 0.4)) scale(1.15);
+  }
+  64% {
+    opacity: 0.85;
+    transform: translate(-50%, -50%) translate3d(var(--cleave-dx), var(--cleave-dy), 0) rotate(var(--cleave-rot)) scale(0.95);
+  }
+  84%,
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) translate3d(calc(var(--cleave-dx) * 1.25), calc(var(--cleave-dy) * 1.25 + 14px), 0) rotate(calc(var(--cleave-rot) * 1.35)) scale(0.4);
+  }
+}
+
+/* 3-Way Piece Separation right at 36% (0.90s) */
+@keyframes cleaveSliceTop {
+  0%,
+  28% {
+    opacity: 1;
+    transform: translate3d(0%, 0%, 0) rotate(0deg);
+    filter: none;
+  }
+  30% {
+    transform: translate3d(-1.5%, 0.5%, 0) rotate(-0.5deg);
+  }
+  32% {
+    transform: translate3d(1.5%, -0.5%, 0) rotate(0.5deg);
+  }
+  35% {
+    opacity: 1;
+    transform: translate3d(0%, 0%, 0) rotate(0deg);
+    filter: brightness(1.15);
+  }
+  37% {
+    opacity: 1;
+    transform: translate3d(18%, -14%, 0) rotate(9deg);
+    filter: brightness(2.3) drop-shadow(0 0 10px #ef4444);
+  }
+  52% {
+    opacity: 1;
+    transform: translate3d(34%, -26%, 0) rotate(16deg);
+    filter: brightness(1.1) drop-shadow(0 0 8px rgba(220, 38, 38, 0.85));
+  }
+  74% {
+    opacity: 0.92;
+    transform: translate3d(44%, -32%, 0) rotate(21deg);
+    filter: brightness(0.95) drop-shadow(0 0 6px rgba(185, 28, 28, 0.6));
+  }
+  94%,
+  100% {
+    opacity: 0;
+    transform: translate3d(56%, -38%, 0) rotate(28deg) scale(0.84);
+    filter: brightness(0.4) blur(2.5px);
+  }
+}
+
+@keyframes cleaveSliceMid {
+  0%,
+  28% {
+    opacity: 1;
+    transform: translate3d(0%, 0%, 0) rotate(0deg);
+    filter: none;
+  }
+  30% {
+    transform: translate3d(1.5%, -0.5%, 0) rotate(0.5deg);
+  }
+  32% {
+    transform: translate3d(-1.5%, 0.5%, 0) rotate(-0.5deg);
+  }
+  35% {
+    opacity: 1;
+    transform: translate3d(0%, 0%, 0) rotate(0deg);
+    filter: brightness(1.15);
+  }
+  37% {
+    opacity: 1;
+    transform: translate3d(-16%, 5%, 0) rotate(-6deg);
+    filter: brightness(2.3) drop-shadow(0 0 10px #ef4444);
+  }
+  52% {
+    opacity: 1;
+    transform: translate3d(-32%, 10%, 0) rotate(-11deg);
+    filter: brightness(1.1) drop-shadow(0 0 8px rgba(220, 38, 38, 0.85));
+  }
+  74% {
+    opacity: 0.92;
+    transform: translate3d(-42%, 15%, 0) rotate(-15deg);
+    filter: brightness(0.95) drop-shadow(0 0 6px rgba(185, 28, 28, 0.6));
+  }
+  94%,
+  100% {
+    opacity: 0;
+    transform: translate3d(-54%, 22%, 0) rotate(-21deg) scale(0.84);
+    filter: brightness(0.4) blur(2.5px);
+  }
+}
+
+@keyframes cleaveSliceBot {
+  0%,
+  28% {
+    opacity: 1;
+    transform: translate3d(0%, 0%, 0) rotate(0deg);
+    filter: none;
+  }
+  30% {
+    transform: translate3d(-1%, 1%, 0) rotate(-0.4deg);
+  }
+  32% {
+    transform: translate3d(1%, -0.5%, 0) rotate(0.4deg);
+  }
+  35% {
+    opacity: 1;
+    transform: translate3d(0%, 0%, 0) rotate(0deg);
+    filter: brightness(1.15);
+  }
+  37% {
+    opacity: 1;
+    transform: translate3d(12%, 15%, 0) rotate(7deg);
+    filter: brightness(2.3) drop-shadow(0 0 10px #ef4444);
+  }
+  52% {
+    opacity: 1;
+    transform: translate3d(22%, 28%, 0) rotate(13deg);
+    filter: brightness(1.1) drop-shadow(0 0 8px rgba(220, 38, 38, 0.85));
+  }
+  74% {
+    opacity: 0.92;
+    transform: translate3d(28%, 38%, 0) rotate(18deg);
+    filter: brightness(0.95) drop-shadow(0 0 6px rgba(185, 28, 28, 0.6));
+  }
+  94%,
+  100% {
+    opacity: 0;
+    transform: translate3d(36%, 50%, 0) rotate(24deg) scale(0.84);
+    filter: brightness(0.4) blur(2.5px);
+  }
+}
+
+.animate-cleave-backdrop {
+  animation: cleaveBackdrop 2500ms ease-out forwards;
+}
+
+.animate-cleave-origin-aura {
+  animation: cleaveOriginAura 2500ms ease-out forwards;
+}
+
+.animate-cleave-ray {
+  animation: cleaveRayStreak 2500ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-cleave-kanji {
+  animation: cleaveKanji 2500ms ease-out forwards;
+}
+
+.animate-cleave-hairline-1 {
+  animation: cleaveHairline1 2500ms linear forwards;
+}
+
+.animate-cleave-hairline-2 {
+  animation: cleaveHairline2 2500ms linear forwards;
+}
+
+.animate-cleave-slash-1 {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: cleaveSlash1 2500ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-cleave-slash-2 {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: cleaveSlash2 2500ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-cleave-impact-flash {
+  animation: cleaveImpactFlash 2500ms ease-out forwards;
+}
+
+.animate-cleave-ring {
+  animation: cleaveImpactRing 2500ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-cleave-shard {
+  animation: cleaveShardBurst 2500ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-cleave-slice-top {
+  animation: cleaveSliceTop 2500ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-cleave-slice-mid {
+  animation: cleaveSliceMid 2500ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-cleave-slice-bot {
+  animation: cleaveSliceBot 2500ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .piece-sprite {
     transition-duration: 1ms !important;
   }
+  .animate-coach-eq,
+  .animate-coach-ring,
+  .animate-uv-orbit-slow,
+  .animate-uv-orbit-reverse,
+  .animate-uv-star-twinkle,
+  .animate-uv-nebula-breathe,
+  .animate-ms-ambient-slash,
+  .animate-ms-zone-pulse,
+  .animate-ms-ember,
+  .animate-sp-speedlines,
+  .animate-tf-speedlines,
+  .animate-rr-speedlines {
+    animation: none !important;
+  }
 }
+

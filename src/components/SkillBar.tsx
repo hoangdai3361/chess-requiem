@@ -1,7 +1,13 @@
 import React from 'react';
-import { getPieceDisplayName, getPieceSkills, isSkillAvailable, SKILL_DEFINITIONS } from '../engine/rules';
+import {
+  getPieceDisplayName,
+  getPieceSkills,
+  isAnimeSkillLockedByMoveRequirement,
+  isSkillAvailable,
+  SKILL_DEFINITIONS,
+} from '../engine/rules';
 import { GameState, Piece, SkillId } from '../engine/types';
-import { Sparkles, X, SkipForward } from 'lucide-react';
+import { Lock, Sparkles, X, SkipForward } from 'lucide-react';
 
 interface SkillBarProps {
   state: GameState;
@@ -9,6 +15,8 @@ interface SkillBarProps {
   activeSkill: { piece: Piece; skillId: SkillId } | null;
   canRewind: boolean;
   canPassTurn: boolean;
+  disabled?: boolean;
+  requireMovedForAnimeSkills?: boolean;
   onSelectSkill: (piece: Piece, skillId: SkillId) => void;
   onCancelSkill: () => void;
   onPassTurn: () => void;
@@ -20,14 +28,33 @@ export const SkillBar: React.FC<SkillBarProps> = ({
   activeSkill,
   canRewind,
   canPassTurn,
+  disabled = false,
+  requireMovedForAnimeSkills = false,
   onSelectSkill,
   onCancelSkill,
   onPassTurn,
 }) => {
   // Show bar when selected piece has active skills, OR when player is stunned and can Pass Turn,
-  // OR when ZA WARUDO time stop is active.
+  // OR when ZA WARUDO / Unlimited Void / Malevolent Shrine is active,
+  // OR when an Online Match contains unmoved anime pieces (to inform players of the rebalance rule).
   const skills = selectedPiece ? getPieceSkills(selectedPiece) : [];
-  const hasContent = skills.length > 0 || Boolean(activeSkill) || canPassTurn || state.extraTurnsRemaining > 0;
+  const activeShrines = state.activeZones.filter((z) => z.type === 'malevolent_shrine');
+  const selectedLockedByMove = Boolean(
+    selectedPiece &&
+      isAnimeSkillLockedByMoveRequirement(selectedPiece, { requireMovedForAnimeSkills })
+  );
+  const hasUnmovedOnlineAnime = Boolean(
+    requireMovedForAnimeSkills &&
+      state.status === 'playing' &&
+      state.pieces.some((p) => p.tier === 'anime' && !p.hasMoved)
+  );
+  const hasContent =
+    skills.length > 0 ||
+    Boolean(activeSkill) ||
+    canPassTurn ||
+    state.extraTurnsRemaining > 0 ||
+    activeShrines.length > 0 ||
+    hasUnmovedOnlineAnime;
 
   if (!hasContent) {
     return null;
@@ -40,10 +67,28 @@ export const SkillBar: React.FC<SkillBarProps> = ({
     >
       <div className="flex flex-wrap items-center gap-2">
         {state.extraTurnsRemaining > 0 && (
-          <span className="font-mono-tabular text-xs font-bold text-amber-400">
-            ZA WARUDO! {state.extraTurnsRemaining} turn{state.extraTurnsRemaining > 1 ? 's' : ''} remaining
+          <span
+            data-testid="time-stop-banner"
+            className={`font-mono-tabular text-xs font-bold ${
+              state.timeStopSource === 'unlimited_void' ? 'text-sky-300' : 'text-amber-400'
+            }`}
+          >
+            {state.timeStopSource === 'unlimited_void'
+              ? `Unlimited Void! ${state.extraTurnsRemaining} turn${state.extraTurnsRemaining > 1 ? 's' : ''} remaining (R/Q/K protected)`
+              : `ZA WARUDO! ${state.extraTurnsRemaining} turn${state.extraTurnsRemaining > 1 ? 's' : ''} remaining (King protected)`}
           </span>
         )}
+
+        {activeShrines.map((shrine) => (
+          <span
+            key={shrine.id}
+            data-testid="malevolent-shrine-banner"
+            className="font-mono-tabular text-xs font-bold text-red-400"
+          >
+            Malevolent Shrine · {shrine.remainingEnemyTurns}{' '}
+            {shrine.remainingEnemyTurns === 1 ? 'move left (R/Q/B/N safe)' : 'moves left'}
+          </span>
+        ))}
 
         {selectedPiece && skills.length > 0 && (
           <>
@@ -55,7 +100,14 @@ export const SkillBar: React.FC<SkillBarProps> = ({
             {skills.map((skill) => {
               const cd = selectedPiece.cooldowns[skill.id] ?? 0;
               const used = Boolean(skill.oncePerGame && selectedPiece.usedOnce[skill.id]);
-              const ready = isSkillAvailable(selectedPiece, skill.id, state, canRewind);
+              const lockedByMove = isAnimeSkillLockedByMoveRequirement(selectedPiece, {
+                requireMovedForAnimeSkills,
+              });
+              const ready =
+                !disabled &&
+                isSkillAvailable(selectedPiece, skill.id, state, canRewind, {
+                  requireMovedForAnimeSkills,
+                });
               const isArmed =
                 activeSkill?.piece.id === selectedPiece.id && activeSkill?.skillId === skill.id;
 
@@ -65,7 +117,11 @@ export const SkillBar: React.FC<SkillBarProps> = ({
                   type="button"
                   disabled={!ready}
                   onClick={() => onSelectSkill(selectedPiece, skill.id)}
-                  title={skill.description}
+                  title={
+                    lockedByMove
+                      ? 'Online Match Rule: Move this anime piece at least once before activating its abilities.'
+                      : skill.description
+                  }
                   className={`flex items-center gap-1.5 rounded-[5px] px-2.5 py-1.5 text-xs font-bold whitespace-nowrap transition-colors ${
                     isArmed
                       ? 'bg-fuchsia-600 text-white ring-2 ring-fuchsia-300'
@@ -82,6 +138,11 @@ export const SkillBar: React.FC<SkillBarProps> = ({
                   <span>{skill.shortName}</span>
                   {used ? (
                     <span className="font-mono-tabular text-[10px] text-[#8b8884]">USED</span>
+                  ) : lockedByMove ? (
+                    <span className="font-mono-tabular flex items-center gap-0.5 text-[10px] text-amber-400">
+                      <Lock className="h-2.5 w-2.5" />
+                      Move 1x
+                    </span>
                   ) : cd > 0 ? (
                     <span className="font-mono-tabular text-[10px] text-amber-400">CD {cd}</span>
                   ) : skill.oncePerGame ? (
@@ -93,11 +154,24 @@ export const SkillBar: React.FC<SkillBarProps> = ({
           </>
         )}
 
+        {hasUnmovedOnlineAnime && (
+          <span
+            data-testid="online-anime-rebalance-note"
+            className="flex items-center gap-1 rounded-[4px] border border-amber-400/25 bg-amber-500/10 px-2 py-1 text-[11px] font-semibold text-amber-200"
+          >
+            <Lock className="h-3 w-3 shrink-0 text-amber-400" />
+            {selectedLockedByMove
+              ? 'Online Rule: Move this piece at least 1x to unlock abilities'
+              : 'Online Rule: Move anime pieces at least 1x before using abilities'}
+          </span>
+        )}
+
         {canPassTurn && (
           <button
             type="button"
+            disabled={disabled}
             onClick={onPassTurn}
-            className="flex items-center gap-1.5 rounded-[5px] bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-indigo-500"
+            className="flex items-center gap-1.5 rounded-[5px] bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-50"
           >
             <SkipForward className="h-3.5 w-3.5" />
             Pass Turn (Unlimited Void)

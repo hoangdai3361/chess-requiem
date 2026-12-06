@@ -6,6 +6,7 @@ import {
   CustomPreset,
   GameModeId,
   GameState,
+  HistorySnapshot,
   NineExtraConfig,
   Piece,
   PieceTier,
@@ -64,7 +65,7 @@ export const SKILL_DEFINITIONS: Record<SkillId, SkillDefinition> = {
     cooldown: 7,
     oncePerGame: true,
     targeting: 'instant',
-    description: 'Once per match: Stun all enemy non-King pieces for 1 turn and freeze enemy skill cooldowns.',
+    description: 'Once per match: Stun enemy pieces for 3 consecutive turns like Time Stop. Gojo and allies cannot take Rooks, Queens, or Kings during the domain.',
     accentColor: '#6366f1',
   },
   cleave: {
@@ -82,7 +83,7 @@ export const SKILL_DEFINITIONS: Record<SkillId, SkillDefinition> = {
     shortName: 'Malevolent Shrine',
     cooldown: 7,
     targeting: 'instant',
-    description: 'Manifest a 5x5 crimson shrine for 2 enemy turns. Slashes enemy non-King pieces inside and shatters Infinity.',
+    description: 'Manifest a 5x5 crimson shrine for 3 moves. Slashes enemy non-King pieces inside and shatters Infinity (on its 3rd move, cannot kill Rooks, Queens, Bishops, or Knights).',
     accentColor: '#dc2626',
   },
   serious_punch: {
@@ -91,7 +92,7 @@ export const SKILL_DEFINITIONS: Record<SkillId, SkillDefinition> = {
     shortName: 'Serious Punch',
     cooldown: 4,
     targeting: 'direction_4',
-    description: '3x4 shockwave cone: obliterates the first enemy non-King piece and knocks others back 2 squares (crushing off-edge).',
+    description: '3x4 shockwave cone: obliterates all enemy non-King pieces caught inside the blast radius.',
     accentColor: '#facc15',
   },
   serious_table_flip: {
@@ -118,7 +119,7 @@ export const SKILL_DEFINITIONS: Record<SkillId, SkillDefinition> = {
     shortName: 'Road Roller',
     cooldown: 5,
     targeting: 'area_2x2',
-    description: 'Crush all enemy non-King pieces inside a 2x2 area within 4 squares of DIO and leap beside the wreck.',
+    description: 'Fly skyward, slam a Road Roller onto a 2x2 area within 4 squares to crush all enemy non-King pieces, then return to your square.',
     accentColor: '#f59e0b',
   },
 };
@@ -178,6 +179,7 @@ export function cloneState(state: GameState): GameState {
     activeZones: state.activeZones.map((z) => ({ ...z })),
     extraTurnsRemaining: state.extraTurnsRemaining,
     timeStopOwner: state.timeStopOwner,
+    timeStopSource: state.timeStopSource ?? null,
     positionCounts: { ...state.positionCounts },
     status: state.status,
     winner: state.winner,
@@ -216,18 +218,76 @@ export function isGojoWithInfinity(piece: Piece | undefined, state: GameState): 
   return true;
 }
 
-export function canPieceBeCapturedBy(
+export function isProtectedByUnlimitedVoid(
+  target: Piece,
+  attackerColor: Color,
+  state: GameState
+): boolean {
+  return Boolean(
+    state.extraTurnsRemaining > 0 &&
+      state.timeStopSource === 'unlimited_void' &&
+      state.timeStopOwner === attackerColor &&
+      (target.type === 'r' || target.type === 'q' || target.type === 'k')
+  );
+}
+
+export function isProtectedByTimeStop(
+  target: Piece,
+  attackerColor: Color,
+  state: GameState
+): boolean {
+  return Boolean(
+    state.extraTurnsRemaining > 0 &&
+      state.timeStopSource === 'za_warudo' &&
+      state.timeStopOwner === attackerColor &&
+      target.type === 'k'
+  );
+}
+
+export interface BlockedCaptureRejection {
+  attackerId: string;
+  targetId: string;
+  fromRow: number;
+  fromCol: number;
+  toRow: number;
+  toCol: number;
+  title: string;
+  reason: string;
+  heroId?: AnimeHeroId;
+}
+
+export function getCaptureBlockReason(
   attacker: Piece,
   target: Piece,
   state: GameState
-): boolean {
-  if (attacker.color === target.color) return false;
+): { title: string; reason: string; heroId?: AnimeHeroId } | null {
+  if (attacker.color === target.color) return null;
+
+  if (isProtectedByTimeStop(target, attacker.color, state)) {
+    return {
+      title: 'Time Stop · ZA WARUDO!',
+      reason: 'During Time Stop, the enemy King cannot be captured.',
+      heroId: 'dio',
+    };
+  }
+
+  if (isProtectedByUnlimitedVoid(target, attacker.color, state)) {
+    return {
+      title: 'Domain Expansion · Unlimited Void',
+      reason: 'During Unlimited Void, enemy Rooks, Queens, and Kings cannot be captured.',
+      heroId: 'gojo',
+    };
+  }
 
   // Gojo passive: Limitless (Infinity)
   if (isGojoWithInfinity(target, state)) {
     const dist = chebyshevDist(attacker.row, attacker.col, target.row, target.col);
     if (dist > 1) {
-      return false;
+      return {
+        title: 'Limitless · Infinity',
+        reason: 'Due to Infinity, this piece cannot be taken from more than 1 square away.',
+        heroId: 'gojo',
+      };
     }
   }
 
@@ -236,11 +296,24 @@ export function canPieceBeCapturedBy(
     const isHeavyAttacker =
       attacker.type === 'k' || attacker.type === 'q' || attacker.tier === 'anime';
     if (!isHeavyAttacker) {
-      return false;
+      return {
+        title: 'One Punch · Immovable Hero',
+        reason: 'This piece can only be taken using the King/Queen.',
+        heroId: 'saitama',
+      };
     }
   }
 
-  return true;
+  return null;
+}
+
+export function canPieceBeCapturedBy(
+  attacker: Piece,
+  target: Piece,
+  state: GameState
+): boolean {
+  if (attacker.color === target.color) return false;
+  return getCaptureBlockReason(attacker, target, state) === null;
 }
 
 export function getPieceSkills(piece: Piece): SkillDefinition[] {
@@ -273,9 +346,27 @@ export function getPieceSkills(piece: Piece): SkillDefinition[] {
   return skills;
 }
 
-export function isSkillAvailable(piece: Piece, skillId: SkillId, state: GameState, canRewind = false): boolean {
+export interface SkillRuleOptions {
+  requireMovedForAnimeSkills?: boolean;
+}
+
+export function isAnimeSkillLockedByMoveRequirement(
+  piece: Piece,
+  options?: SkillRuleOptions
+): boolean {
+  return Boolean(options?.requireMovedForAnimeSkills && piece.tier === 'anime' && !piece.hasMoved);
+}
+
+export function isSkillAvailable(
+  piece: Piece,
+  skillId: SkillId,
+  state: GameState,
+  canRewind = false,
+  options?: SkillRuleOptions
+): boolean {
   if (piece.color !== state.turn) return false;
   if ((piece.stunnedTurns ?? 0) > 0 && !isSaitama(piece)) return false;
+  if (isAnimeSkillLockedByMoveRequirement(piece, options)) return false;
   const def = SKILL_DEFINITIONS[skillId];
   if (!def) return false;
   if (def.oncePerGame && piece.usedOnce[skillId]) return false;
@@ -294,6 +385,9 @@ export function isSkillAvailable(piece: Piece, skillId: SkillId, state: GameStat
   }
   if (skillId === 'cleave') {
     return getCleaveTargets(state, piece).length > 0;
+  }
+  if (skillId === 'unlimited_void' || skillId === 'za_warudo') {
+    return state.extraTurnsRemaining === 0;
   }
   return true;
 }
@@ -330,6 +424,7 @@ export function getCleaveTargets(state: GameState, sukuna: Piece): Piece[] {
       p.color !== sukuna.color &&
       p.type !== 'k' &&
       !isSaitama(p) &&
+      !isProtectedByUnlimitedVoid(p, sukuna.color, state) &&
       chebyshevDist(sukuna.row, sukuna.col, p.row, p.col) <= 2
   );
 }
@@ -422,7 +517,8 @@ function generateSlidingMoves(
   maxSteps: number,
   phaseThroughFriendly: boolean,
   phaseThroughAny: boolean,
-  siegeThroughPawn: boolean
+  siegeThroughPawn: boolean,
+  ignoreCaptureImmunity = false
 ): ChessMove[] {
   const moves: ChessMove[] = [];
   for (const [dr, dc] of directions) {
@@ -455,7 +551,7 @@ function generateSlidingMoves(
         break;
       } else {
         // Enemy occupant
-        if (canPieceBeCapturedBy(piece, occupant, state)) {
+        if (ignoreCaptureImmunity || canPieceBeCapturedBy(piece, occupant, state)) {
           moves.push({
             pieceId: piece.id,
             fromRow: piece.row,
@@ -482,7 +578,8 @@ function generateSlidingMoves(
 function generateKnightMoves(
   state: GameState,
   piece: Piece,
-  isKnightHop = false
+  isKnightHop = false,
+  ignoreCaptureImmunity = false
 ): ChessMove[] {
   const offsets: Array<[number, number]> = [
     [-2, -1],
@@ -509,7 +606,10 @@ function generateKnightMoves(
         toCol: nc,
         isKnightHop: isKnightHop || undefined,
       });
-    } else if (occupant.color !== piece.color && canPieceBeCapturedBy(piece, occupant, state)) {
+    } else if (
+      occupant.color !== piece.color &&
+      (ignoreCaptureImmunity || canPieceBeCapturedBy(piece, occupant, state))
+    ) {
       moves.push({
         pieceId: piece.id,
         fromRow: piece.row,
@@ -526,7 +626,8 @@ function generateKnightMoves(
 export function generatePseudoLegalMovesForPiece(
   state: GameState,
   piece: Piece,
-  includeCastling = true
+  includeCastling = true,
+  ignoreCaptureImmunity = false
 ): ChessMove[] {
   // Stunned by Unlimited Void (non-King, non-Saitama)
   if ((piece.stunnedTurns ?? 0) > 0 && piece.type !== 'k' && !isSaitama(piece)) {
@@ -553,22 +654,32 @@ export function generatePseudoLegalMovesForPiece(
     switch (piece.heroId) {
       case 'gojo':
         // Queen up to 3 squares + Knight hops
-        moves.push(...generateSlidingMoves(state, piece, all8, 3, false, false, false));
-        moves.push(...generateKnightMoves(state, piece));
+        moves.push(
+          ...generateSlidingMoves(state, piece, all8, 3, false, false, false, ignoreCaptureImmunity)
+        );
+        moves.push(...generateKnightMoves(state, piece, false, ignoreCaptureImmunity));
         return moves;
       case 'sukuna':
         // Rook + King (1 square any) + 2-square diagonal strikes
-        moves.push(...generateSlidingMoves(state, piece, ortho, 7, false, false, false));
-        moves.push(...generateSlidingMoves(state, piece, diag, 2, false, false, false));
+        moves.push(
+          ...generateSlidingMoves(state, piece, ortho, 7, false, false, false, ignoreCaptureImmunity)
+        );
+        moves.push(
+          ...generateSlidingMoves(state, piece, diag, 2, false, false, false, ignoreCaptureImmunity)
+        );
         return moves;
       case 'saitama':
         // Moves up to 2 squares in any direction
-        moves.push(...generateSlidingMoves(state, piece, all8, 2, false, false, false));
+        moves.push(
+          ...generateSlidingMoves(state, piece, all8, 2, false, false, false, ignoreCaptureImmunity)
+        );
         return moves;
       case 'dio':
         // Bishop + Knight
-        moves.push(...generateSlidingMoves(state, piece, diag, 7, false, false, false));
-        moves.push(...generateKnightMoves(state, piece));
+        moves.push(
+          ...generateSlidingMoves(state, piece, diag, 7, false, false, false, ignoreCaptureImmunity)
+        );
+        moves.push(...generateKnightMoves(state, piece, false, ignoreCaptureImmunity));
         return moves;
     }
   }
@@ -626,7 +737,11 @@ export function generatePseudoLegalMovesForPiece(
         const nc = piece.col + dc;
         if (!inBounds(nr, nc)) continue;
         const target = getPieceAt(state.pieces, nr, nc);
-        if (target && target.color !== piece.color && canPieceBeCapturedBy(piece, target, state)) {
+        if (
+          target &&
+          target.color !== piece.color &&
+          (ignoreCaptureImmunity || canPieceBeCapturedBy(piece, target, state))
+        ) {
           pushPawnMove(nr, nc);
         } else if (!target && piece.tier === 'requiem') {
           // Requiem Pawn: 1 diagonally forward even without capturing
@@ -647,7 +762,7 @@ export function generatePseudoLegalMovesForPiece(
     }
 
     case 'n': {
-      moves.push(...generateKnightMoves(state, piece));
+      moves.push(...generateKnightMoves(state, piece, false, ignoreCaptureImmunity));
       // Buffed Knight: can also step 1 square orthogonally (non-capturing)
       if (piece.tier === 'buffed') {
         for (const [dr, dc] of ortho) {
@@ -676,7 +791,8 @@ export function generatePseudoLegalMovesForPiece(
           7,
           piece.tier === 'buffed',
           piece.tier === 'requiem',
-          false
+          false,
+          ignoreCaptureImmunity
         )
       );
       break;
@@ -691,31 +807,47 @@ export function generatePseudoLegalMovesForPiece(
           7,
           false,
           false,
-          piece.tier === 'requiem'
+          piece.tier === 'requiem',
+          ignoreCaptureImmunity
         )
       );
       // Requiem Rook: can also move 1 square diagonally
       if (piece.tier === 'requiem') {
-        moves.push(...generateSlidingMoves(state, piece, diag, 1, false, false, false));
+        moves.push(
+          ...generateSlidingMoves(
+            state,
+            piece,
+            diag,
+            1,
+            false,
+            false,
+            false,
+            ignoreCaptureImmunity
+          )
+        );
       }
       break;
     }
 
     case 'q': {
-      moves.push(...generateSlidingMoves(state, piece, all8, 7, false, false, false));
+      moves.push(
+        ...generateSlidingMoves(state, piece, all8, 7, false, false, false, ignoreCaptureImmunity)
+      );
       // Buffed Queen: knight move once every 3 turns
       if (piece.tier === 'buffed' && (piece.cooldowns.knight_hop ?? 0) === 0) {
-        moves.push(...generateKnightMoves(state, piece, true));
+        moves.push(...generateKnightMoves(state, piece, true, ignoreCaptureImmunity));
       }
       // Requiem Queen: permanent Queen + Knight movement
       if (piece.tier === 'requiem') {
-        moves.push(...generateKnightMoves(state, piece));
+        moves.push(...generateKnightMoves(state, piece, false, ignoreCaptureImmunity));
       }
       break;
     }
 
     case 'k': {
-      moves.push(...generateSlidingMoves(state, piece, all8, 1, false, false, false));
+      moves.push(
+        ...generateSlidingMoves(state, piece, all8, 1, false, false, false, ignoreCaptureImmunity)
+      );
 
       // Buffed King: up to 2 squares orthogonally once every 4 turns (unblocked)
       if (piece.tier === 'buffed' && (piece.cooldowns.king_dash ?? 0) === 0) {
@@ -727,7 +859,11 @@ export function generatePseudoLegalMovesForPiece(
           if (!inBounds(r2, c2)) continue;
           if (getPieceAt(state.pieces, r1, c1)) continue; // cannot leap over pieces
           const target = getPieceAt(state.pieces, r2, c2);
-          if (!target || (target.color !== piece.color && canPieceBeCapturedBy(piece, target, state))) {
+          if (
+            !target ||
+            (target.color !== piece.color &&
+              (ignoreCaptureImmunity || canPieceBeCapturedBy(piece, target, state)))
+          ) {
             moves.push({
               pieceId: piece.id,
               fromRow: piece.row,
@@ -802,6 +938,51 @@ export function generatePseudoLegalMovesForPiece(
   return moves;
 }
 
+export function getBlockedCapturesForPiece(
+  state: GameState,
+  piece: Piece
+): BlockedCaptureRejection[] {
+  if (state.status !== 'playing' || piece.color !== state.turn) return [];
+  const rawMoves = generatePseudoLegalMovesForPiece(state, piece, false, true);
+  const results: BlockedCaptureRejection[] = [];
+  const seen = new Set<string>();
+
+  for (const m of rawMoves) {
+    const sqKey = `${m.toRow},${m.toCol}`;
+    if (seen.has(sqKey)) continue;
+    const target = getPieceAt(state.pieces, m.toRow, m.toCol);
+    if (!target || target.color === piece.color) continue;
+    const block = getCaptureBlockReason(piece, target, state);
+    if (!block) continue;
+    seen.add(sqKey);
+    results.push({
+      attackerId: piece.id,
+      targetId: target.id,
+      fromRow: piece.row,
+      fromCol: piece.col,
+      toRow: m.toRow,
+      toCol: m.toCol,
+      title: block.title,
+      reason: block.reason,
+      heroId: block.heroId,
+    });
+  }
+
+  return results;
+}
+
+export function getBlockedCaptureAt(
+  state: GameState,
+  pieceId: string,
+  toRow: number,
+  toCol: number
+): BlockedCaptureRejection | null {
+  const piece = getPieceById(state.pieces, pieceId);
+  if (!piece) return null;
+  const all = getBlockedCapturesForPiece(state, piece);
+  return all.find((b) => b.toRow === toRow && b.toCol === toCol) ?? null;
+}
+
 export function isSquareAttacked(
   state: GameState,
   row: number,
@@ -846,16 +1027,21 @@ export function isKingInCheck(state: GameState, color: Color): boolean {
   return isSquareAttacked(state, king.row, king.col, oppositeColor(color));
 }
 
-export function generateSkillMovesForPiece(state: GameState, piece: Piece): ChessMove[] {
+export function generateSkillMovesForPiece(
+  state: GameState,
+  piece: Piece,
+  options?: SkillRuleOptions
+): ChessMove[] {
   if (piece.color !== state.turn) return [];
   if ((piece.stunnedTurns ?? 0) > 0 && !isSaitama(piece)) return [];
+  if (isAnimeSkillLockedByMoveRequirement(piece, options)) return [];
 
   const moves: ChessMove[] = [];
   const skills = getPieceSkills(piece);
 
   for (const skill of skills) {
     if (skill.id === 'return_to_zero') continue; // Handled via UI rewind action
-    if (!isSkillAvailable(piece, skill.id, state, false)) continue;
+    if (!isSkillAvailable(piece, skill.id, state, false, options)) continue;
 
     switch (skill.id) {
       case 'shield_bash': {
@@ -903,7 +1089,13 @@ export function generateSkillMovesForPiece(state: GameState, piece: Piece): Ches
           const ray = getHollowPurpleRay(piece.row, piece.col, dr, dc);
           const hits = ray.some((sq) => {
             const p = getPieceAt(state.pieces, sq.row, sq.col);
-            return p && p.color !== piece.color && p.type !== 'k' && !isSaitama(p);
+            return (
+              p &&
+              p.color !== piece.color &&
+              p.type !== 'k' &&
+              !isSaitama(p) &&
+              !isProtectedByUnlimitedVoid(p, piece.color, state)
+            );
           });
           if (hits && ray.length > 0) {
             moves.push({
@@ -920,14 +1112,16 @@ export function generateSkillMovesForPiece(state: GameState, piece: Piece): Ches
         break;
       }
       case 'unlimited_void': {
-        moves.push({
-          pieceId: piece.id,
-          fromRow: piece.row,
-          fromCol: piece.col,
-          toRow: piece.row,
-          toCol: piece.col,
-          skillId: 'unlimited_void',
-        });
+        if (state.extraTurnsRemaining === 0) {
+          moves.push({
+            pieceId: piece.id,
+            fromRow: piece.row,
+            fromCol: piece.col,
+            toRow: piece.row,
+            toCol: piece.col,
+            skillId: 'unlimited_void',
+          });
+        }
         break;
       }
       case 'cleave': {
@@ -966,7 +1160,13 @@ export function generateSkillMovesForPiece(state: GameState, piece: Piece): Ches
           const cone = getSeriousPunchCone(piece.row, piece.col, dr, dc);
           const hits = cone.some((sq) => {
             const p = getPieceAt(state.pieces, sq.row, sq.col);
-            return p && p.color !== piece.color && p.type !== 'k' && !isSaitama(p);
+            return (
+              p &&
+              p.color !== piece.color &&
+              p.type !== 'k' &&
+              !isSaitama(p) &&
+              !isProtectedByUnlimitedVoid(p, piece.color, state)
+            );
           });
           if (hits && cone.length > 0) {
             moves.push({
@@ -1041,7 +1241,13 @@ export function generateSkillMovesForPiece(state: GameState, piece: Piece): Ches
             const cells = getAreaSquares(r, c, 2);
             const hits = cells.some((sq) => {
               const p = getPieceAt(state.pieces, sq.row, sq.col);
-              return p && p.color !== piece.color && p.type !== 'k' && !isSaitama(p);
+              return (
+                p &&
+                p.color !== piece.color &&
+                p.type !== 'k' &&
+                !isSaitama(p) &&
+                !isProtectedByUnlimitedVoid(p, piece.color, state)
+              );
             });
             if (hits) {
               const key = `${r},${c}`;
@@ -1073,6 +1279,8 @@ export interface ApplyMoveResult {
   uci?: string;
   vfxSquares?: Array<{ row: number; col: number }>;
   pushedPieces?: Array<{ pieceId: string; fromRow: number; fromCol: number; toRow: number; toCol: number }>;
+  shrineSlashSquares?: Array<{ row: number; col: number }>;
+  shrineSlashedPieceIds?: string[];
 }
 
 function positionSignature(state: GameState): string {
@@ -1098,22 +1306,38 @@ function deterministicShuffle<T>(arr: T[], seed: number): T[] {
 export function applyMoveUnchecked(
   prevState: GameState,
   move: ChessMove,
-  skipTerminationCheck = false
+  skipTerminationCheck = false,
+  options?: SkillRuleOptions
 ): ApplyMoveResult {
   const next = cloneState(prevState);
   const capturedPieces: Piece[] = [];
   const pushedPieces: Array<{ pieceId: string; fromRow: number; fromCol: number; toRow: number; toCol: number }> = [];
+  const shrineSlashSquares: Array<{ row: number; col: number }> = [];
+  const shrineSlashedPieceIds: string[] = [];
   let vfxSquares: Array<{ row: number; col: number }> = [];
   const moverColor = next.turn;
   const enemyColor = oppositeColor(moverColor);
 
   // Handle Pass Turn (e.g., Unlimited Void stun when King cannot move safely)
   if (move.isPassTurn) {
-    finishTurnProgression(next, moverColor, capturedPieces, false, false, skipTerminationCheck);
+    finishTurnProgression(
+      next,
+      moverColor,
+      capturedPieces,
+      false,
+      false,
+      skipTerminationCheck,
+      shrineSlashSquares,
+      shrineSlashedPieceIds,
+      false,
+      options
+    );
     return {
       state: next,
       capturedPieces,
       san: 'Pass',
+      shrineSlashSquares,
+      shrineSlashedPieceIds,
     };
   }
 
@@ -1200,7 +1424,13 @@ export function applyMoveUnchecked(
         vfxSquares = ray;
         for (const sq of ray) {
           const target = getPieceAt(next.pieces, sq.row, sq.col);
-          if (target && target.color !== piece.color && target.type !== 'k' && !isSaitama(target)) {
+          if (
+            target &&
+            target.color !== piece.color &&
+            target.type !== 'k' &&
+            !isSaitama(target) &&
+            !isProtectedByUnlimitedVoid(target, piece.color, next)
+          ) {
             removePiece(target);
           }
         }
@@ -1209,9 +1439,11 @@ export function applyMoveUnchecked(
       }
 
       case 'unlimited_void': {
+        const stunnedSquares: Array<{ row: number; col: number }> = [];
         for (const p of next.pieces) {
           if (p.color === enemyColor && p.type !== 'k' && !isSaitama(p)) {
-            p.stunnedTurns = 1;
+            p.stunnedTurns = 3;
+            stunnedSquares.push({ row: p.row, col: p.col });
           }
         }
         next.activeZones = next.activeZones.filter(
@@ -1225,17 +1457,41 @@ export function applyMoveUnchecked(
           centerRow: piece.row,
           centerCol: piece.col,
           radius: 8,
-          remainingEnemyTurns: 1,
+          remainingEnemyTurns: 3,
         });
+        next.extraTurnsRemaining = 3;
+        next.timeStopOwner = moverColor;
+        next.timeStopSource = 'unlimited_void';
+        next.lastMove = {
+          fromRow: piece.row,
+          fromCol: piece.col,
+          toRow: piece.row,
+          toCol: piece.col,
+          skillId: 'unlimited_void',
+        };
         san = 'Unlimited Void';
-        break;
+        if (!skipTerminationCheck) {
+          updateCheckAndTermination(next, options);
+        }
+        return {
+          state: next,
+          capturedPieces,
+          san,
+          vfxSquares: stunnedSquares,
+        };
       }
 
       case 'cleave': {
         const target = move.targetPieceId
           ? getPieceById(next.pieces, move.targetPieceId)
           : getPieceAt(next.pieces, move.toRow, move.toCol);
-        if (target && target.color !== piece.color && target.type !== 'k' && !isSaitama(target)) {
+        if (
+          target &&
+          target.color !== piece.color &&
+          target.type !== 'k' &&
+          !isSaitama(target) &&
+          !isProtectedByUnlimitedVoid(target, piece.color, next)
+        ) {
           vfxSquares = [{ row: target.row, col: target.col }];
           removePiece(target);
         }
@@ -1255,7 +1511,7 @@ export function applyMoveUnchecked(
           centerRow: piece.row,
           centerCol: piece.col,
           radius: 2,
-          remainingEnemyTurns: 2,
+          remainingEnemyTurns: 3,
         };
         next.activeZones.push(shrine);
         const victims = next.pieces.filter(
@@ -1263,11 +1519,12 @@ export function applyMoveUnchecked(
             p.color === enemyColor &&
             p.type !== 'k' &&
             !isSaitama(p) &&
+            !isProtectedByUnlimitedVoid(p, piece.color, next) &&
             chebyshevDist(p.row, p.col, shrine.centerRow, shrine.centerCol) <= shrine.radius
         );
         for (const v of victims) {
           if (v.heroId === 'gojo') {
-            v.infinityBrokenTurns = 2;
+            v.infinityBrokenTurns = 3;
           }
           vfxSquares.push({ row: v.row, col: v.col });
           removePiece(v);
@@ -1282,57 +1539,17 @@ export function applyMoveUnchecked(
         const cone = getSeriousPunchCone(piece.row, piece.col, dr, dc);
         vfxSquares = cone;
 
-        const hitEnemies = next.pieces
-          .filter(
-            (p) =>
-              p.color !== piece.color &&
-              p.type !== 'k' &&
-              !isSaitama(p) &&
-              cone.some((sq) => sq.row === p.row && sq.col === p.col)
-          )
-          .sort((a, b) => {
-            const da = (a.row - piece.row) * dr + (a.col - piece.col) * dc;
-            const db = (b.row - piece.row) * dr + (b.col - piece.col) * dc;
-            return da - db;
-          });
+        const hitEnemies = next.pieces.filter(
+          (p) =>
+            p.color !== piece.color &&
+            p.type !== 'k' &&
+            !isSaitama(p) &&
+            !isProtectedByUnlimitedVoid(p, piece.color, next) &&
+            cone.some((sq) => sq.row === p.row && sq.col === p.col)
+        );
 
-        if (hitEnemies.length > 0) {
-          removePiece(hitEnemies[0]);
-
-          const rest = hitEnemies.slice(1).reverse();
-          for (const victim of rest) {
-            const origR = victim.row;
-            const origC = victim.col;
-            let destR = origR;
-            let destC = origC;
-            let crushedOffEdge = false;
-            for (let step = 1; step <= 2; step++) {
-              const nr = origR + dr * step;
-              const nc = origC + dc * step;
-              if (!inBounds(nr, nc)) {
-                crushedOffEdge = true;
-                break;
-              }
-              if (getPieceAt(next.pieces, nr, nc)) {
-                break;
-              }
-              destR = nr;
-              destC = nc;
-            }
-            if (crushedOffEdge) {
-              removePiece(victim);
-            } else if (destR !== origR || destC !== origC) {
-              victim.row = destR;
-              victim.col = destC;
-              pushedPieces.push({
-                pieceId: victim.id,
-                fromRow: origR,
-                fromCol: origC,
-                toRow: destR,
-                toCol: destC,
-              });
-            }
-          }
+        for (const victim of hitEnemies) {
+          removePiece(victim);
         }
         san = `Serious Punch`;
         break;
@@ -1388,6 +1605,7 @@ export function applyMoveUnchecked(
       case 'za_warudo': {
         next.extraTurnsRemaining = 2;
         next.timeStopOwner = moverColor;
+        next.timeStopSource = 'za_warudo';
         next.lastMove = {
           fromRow: piece.row,
           fromCol: piece.col,
@@ -1397,7 +1615,7 @@ export function applyMoveUnchecked(
         };
         san = 'ZA WARUDO!';
         if (!skipTerminationCheck) {
-          updateCheckAndTermination(next);
+          updateCheckAndTermination(next, options);
         }
         return {
           state: next,
@@ -1412,41 +1630,17 @@ export function applyMoveUnchecked(
         vfxSquares = area;
         for (const sq of area) {
           const target = getPieceAt(next.pieces, sq.row, sq.col);
-          if (target && target.color !== piece.color && target.type !== 'k' && !isSaitama(target)) {
+          if (
+            target &&
+            target.color !== piece.color &&
+            target.type !== 'k' &&
+            !isSaitama(target) &&
+            !isProtectedByUnlimitedVoid(target, piece.color, next)
+          ) {
             removePiece(target);
           }
         }
-        const adjacentCandidates: Array<{ row: number; col: number }> = [];
-        for (const sq of area) {
-          for (let dr = -1; dr <= 1; dr++) {
-            for (let dc = -1; dc <= 1; dc++) {
-              const nr = sq.row + dr;
-              const nc = sq.col + dc;
-              if (!inBounds(nr, nc)) continue;
-              if (area.some((a) => a.row === nr && a.col === nc)) continue;
-              if (!getPieceAt(next.pieces, nr, nc)) {
-                adjacentCandidates.push({ row: nr, col: nc });
-              }
-            }
-          }
-        }
-        if (adjacentCandidates.length > 0) {
-          adjacentCandidates.sort(
-            (a, b) =>
-              chebyshevDist(piece.row, piece.col, a.row, a.col) -
-              chebyshevDist(piece.row, piece.col, b.row, b.col)
-          );
-          piece.row = adjacentCandidates[0].row;
-          piece.col = adjacentCandidates[0].col;
-          piece.hasMoved = true;
-        } else {
-          const fallback = area.find((sq) => !getPieceAt(next.pieces, sq.row, sq.col));
-          if (fallback) {
-            piece.row = fallback.row;
-            piece.col = fallback.col;
-            piece.hasMoved = true;
-          }
-        }
+        // DIO flies out, slams the Road Roller down on the 2x2 target, and returns to his original square
         san = `Road Roller ${squareToAlgebraic(move.toRow, move.toCol)}`;
         break;
       }
@@ -1460,8 +1654,27 @@ export function applyMoveUnchecked(
       skillId: move.skillId,
     };
     next.enPassantTarget = null;
-    finishTurnProgression(next, moverColor, capturedPieces, isPawnOrCapture, false, skipTerminationCheck);
-    return { state: next, capturedPieces, san, vfxSquares, pushedPieces };
+    finishTurnProgression(
+      next,
+      moverColor,
+      capturedPieces,
+      isPawnOrCapture,
+      false,
+      skipTerminationCheck,
+      shrineSlashSquares,
+      shrineSlashedPieceIds,
+      move.skillId === 'malevolent_shrine',
+      options
+    );
+    return {
+      state: next,
+      capturedPieces,
+      san,
+      vfxSquares,
+      pushedPieces,
+      shrineSlashSquares,
+      shrineSlashedPieceIds,
+    };
   }
 
   // --- Standard / Tier / Anime Piece Movement ---
@@ -1647,7 +1860,18 @@ export function applyMoveUnchecked(
     toCol: move.toCol,
   };
 
-  finishTurnProgression(next, moverColor, capturedPieces, isPawnOrCapture, true, skipTerminationCheck);
+  finishTurnProgression(
+    next,
+    moverColor,
+    capturedPieces,
+    isPawnOrCapture,
+    true,
+    skipTerminationCheck,
+    shrineSlashSquares,
+    shrineSlashedPieceIds,
+    false,
+    options
+  );
 
   if (!skipTerminationCheck) {
     if (next.status === 'checkmate') {
@@ -1657,36 +1881,74 @@ export function applyMoveUnchecked(
     }
   }
 
-  return { state: next, capturedPieces, san, uci, vfxSquares, pushedPieces };
+  return {
+    state: next,
+    capturedPieces,
+    san,
+    uci,
+    vfxSquares,
+    pushedPieces,
+    shrineSlashSquares,
+    shrineSlashedPieceIds,
+  };
 }
 
 function applyMalevolentShrineSlashes(
   state: GameState,
   victimColor: Color,
-  capturedPieces: Piece[]
+  capturedPieces: Piece[],
+  shrineSlashSquares?: Array<{ row: number; col: number }>,
+  shrineSlashedPieceIds?: string[]
 ) {
+  // If a shrine's Sukuna has been captured, his Malevolent Shrine collapses immediately
+  state.activeZones = state.activeZones.filter(
+    (z) =>
+      z.type !== 'malevolent_shrine' ||
+      Boolean(getPieceById(state.pieces, z.sourcePieceId))
+  );
+
+  // Always keep every active Malevolent Shrine centered on its Sukuna (including during
+  // Gojo's Unlimited Void or DIO's ZA WARUDO extra turns before turn hands over)
+  for (const z of state.activeZones) {
+    if (z.type === 'malevolent_shrine') {
+      const ownerSukuna = getPieceById(state.pieces, z.sourcePieceId);
+      if (ownerSukuna) {
+        z.centerRow = ownerSukuna.row;
+        z.centerCol = ownerSukuna.col;
+      }
+    }
+  }
+
   const enemyShrines = state.activeZones.filter(
     (z) => z.type === 'malevolent_shrine' && z.owner !== victimColor
   );
   if (enemyShrines.length === 0) return;
 
   for (const shrine of enemyShrines) {
-    const sukuna = getPieceById(state.pieces, shrine.sourcePieceId);
-    if (sukuna) {
-      shrine.centerRow = sukuna.row;
-      shrine.centerCol = sukuna.col;
-    }
+    const isThirdMove = shrine.remainingEnemyTurns <= 1;
     const targets = state.pieces.filter(
       (p) =>
         p.color === victimColor &&
         p.type !== 'k' &&
         !isSaitama(p) &&
+        !isProtectedByUnlimitedVoid(p, shrine.owner, state) &&
+        !(
+          isThirdMove &&
+          p.tier !== 'anime' &&
+          (p.type === 'r' || p.type === 'q' || p.type === 'b' || p.type === 'n')
+        ) &&
         chebyshevDist(p.row, p.col, shrine.centerRow, shrine.centerCol) <= shrine.radius
     );
     for (const t of targets) {
       const idx = state.pieces.findIndex((p) => p.id === t.id);
       if (idx !== -1) {
-        capturedPieces.push(state.pieces[idx]);
+        const victim = state.pieces[idx];
+        if (victim.heroId === 'gojo') {
+          victim.infinityBrokenTurns = 3;
+        }
+        capturedPieces.push(victim);
+        shrineSlashSquares?.push({ row: victim.row, col: victim.col });
+        shrineSlashedPieceIds?.push(victim.id);
         state.pieces.splice(idx, 1);
       }
     }
@@ -1699,11 +1961,29 @@ function finishTurnProgression(
   capturedPieces: Piece[],
   isPawnOrCapture: boolean,
   _wasPieceMove: boolean,
-  skipTerminationCheck = false
+  skipTerminationCheck = false,
+  shrineSlashSquares?: Array<{ row: number; col: number }>,
+  shrineSlashedPieceIds?: string[],
+  justCastMalevolentShrine = false,
+  options?: SkillRuleOptions
 ) {
   const enemyColor = oppositeColor(moverColor);
 
-  applyMalevolentShrineSlashes(state, moverColor, capturedPieces);
+  applyMalevolentShrineSlashes(
+    state,
+    moverColor,
+    capturedPieces,
+    shrineSlashSquares,
+    shrineSlashedPieceIds
+  );
+
+  applyMalevolentShrineSlashes(
+    state,
+    enemyColor,
+    capturedPieces,
+    shrineSlashSquares,
+    shrineSlashedPieceIds
+  );
 
   const moverFrozenByVoid = state.activeZones.some(
     (z) => z.type === 'unlimited_void' && z.owner !== moverColor
@@ -1730,6 +2010,15 @@ function finishTurnProgression(
 
   state.activeZones = state.activeZones
     .map((z) => {
+      if (z.type === 'malevolent_shrine') {
+        // Malevolent Shrine lasts for 3 moves of Sukuna's side after activation:
+        // Move 1 (remainingEnemyTurns=3 -> 2), Move 2 (remainingEnemyTurns=2 -> 1),
+        // Move 3 (remainingEnemyTurns=1 -> 0, with R/Q/B/N spared on Move 3).
+        if (z.owner === moverColor && !justCastMalevolentShrine) {
+          return { ...z, remainingEnemyTurns: z.remainingEnemyTurns - 1 };
+        }
+        return z;
+      }
       if (z.owner !== moverColor) {
         return { ...z, remainingEnemyTurns: z.remainingEnemyTurns - 1 };
       }
@@ -1745,11 +2034,33 @@ function finishTurnProgression(
 
   if (state.extraTurnsRemaining > 0 && state.timeStopOwner === moverColor) {
     state.extraTurnsRemaining -= 1;
+    if (state.timeStopSource === 'unlimited_void') {
+      for (const p of state.pieces) {
+        if (p.color === enemyColor && (p.stunnedTurns ?? 0) > 0) {
+          p.stunnedTurns = state.extraTurnsRemaining;
+        }
+      }
+      state.activeZones = state.activeZones
+        .map((z) =>
+          z.type === 'unlimited_void' && z.owner === moverColor
+            ? { ...z, remainingEnemyTurns: state.extraTurnsRemaining }
+            : z
+        )
+        .filter((z) => z.remainingEnemyTurns > 0);
+    }
     if (state.extraTurnsRemaining > 0) {
-      if (!skipTerminationCheck) updateCheckAndTermination(state);
+      applyMalevolentShrineSlashes(
+        state,
+        enemyColor,
+        capturedPieces,
+        shrineSlashSquares,
+        shrineSlashedPieceIds
+      );
+      if (!skipTerminationCheck) updateCheckAndTermination(state, options);
       return;
     } else {
       state.timeStopOwner = null;
+      state.timeStopSource = null;
     }
   }
 
@@ -1758,17 +2069,27 @@ function finishTurnProgression(
     state.fullmoveNumber += 1;
   }
 
-  applyMalevolentShrineSlashes(state, enemyColor, capturedPieces);
+  applyMalevolentShrineSlashes(
+    state,
+    enemyColor,
+    capturedPieces,
+    shrineSlashSquares,
+    shrineSlashedPieceIds
+  );
 
   const sig = positionSignature(state);
   state.positionCounts[sig] = (state.positionCounts[sig] ?? 0) + 1;
 
   if (!skipTerminationCheck) {
-    updateCheckAndTermination(state);
+    updateCheckAndTermination(state, options);
   }
 }
 
-export function generateLegalMoves(state: GameState, includeSkills = true): ChessMove[] {
+export function generateLegalMoves(
+  state: GameState,
+  includeSkills = true,
+  options?: SkillRuleOptions
+): ChessMove[] {
   if (state.status !== 'playing') return [];
 
   const color = state.turn;
@@ -1779,7 +2100,7 @@ export function generateLegalMoves(state: GameState, includeSkills = true): Ches
   if (!myKing || !enemyKing) return [];
 
   const legal: ChessMove[] = [];
-  const duringTimeStopFirstHalf = state.extraTurnsRemaining > 1 && state.timeStopOwner === color;
+  const duringTimeStop = state.extraTurnsRemaining > 0 && state.timeStopOwner === color;
 
   for (const piece of state.pieces) {
     if (piece.color !== color) continue;
@@ -1789,17 +2110,18 @@ export function generateLegalMoves(state: GameState, includeSkills = true): Ches
       const simKing = getKing(sim.pieces, color);
       if (!simKing) continue;
       if (isSquareAttacked(sim, simKing.row, simKing.col, enemy)) continue;
-      if (duringTimeStopFirstHalf && !getKing(sim.pieces, enemy)) continue;
+      if (duringTimeStop && !getKing(sim.pieces, enemy)) continue;
       legal.push(m);
     }
 
     if (includeSkills) {
-      const skillMoves = generateSkillMovesForPiece(state, piece);
+      const skillMoves = generateSkillMovesForPiece(state, piece, options);
       for (const sm of skillMoves) {
-        const sim = applyMoveUnchecked(state, sm, true).state;
+        const sim = applyMoveUnchecked(state, sm, true, options).state;
         const simKing = getKing(sim.pieces, color);
         if (!simKing) continue;
         if (isSquareAttacked(sim, simKing.row, simKing.col, enemy)) continue;
+        if (duringTimeStop && !getKing(sim.pieces, enemy)) continue;
         legal.push(sm);
       }
     }
@@ -1857,7 +2179,10 @@ function simulateMoveOnlyBoard(state: GameState, move: ChessMove): GameState {
   return sim;
 }
 
-export function updateCheckAndTermination(state: GameState): void {
+export function updateCheckAndTermination(
+  state: GameState,
+  options?: SkillRuleOptions
+): void {
   const wKing = getKing(state.pieces, 'w');
   const bKing = getKing(state.pieces, 'b');
 
@@ -1898,7 +2223,7 @@ export function updateCheckAndTermination(state: GameState): void {
     return;
   }
 
-  const legal = generateLegalMoves(state, true);
+  const legal = generateLegalMoves(state, true, options);
   if (legal.length === 0) {
     if (sideInCheck) {
       state.status = 'checkmate';
@@ -1913,8 +2238,12 @@ export function updateCheckAndTermination(state: GameState): void {
   }
 }
 
-export function applyMove(state: GameState, move: ChessMove): ApplyMoveResult {
-  return applyMoveUnchecked(state, move);
+export function applyMove(
+  state: GameState,
+  move: ChessMove,
+  options?: SkillRuleOptions
+): ApplyMoveResult {
+  return applyMoveUnchecked(state, move, false, options);
 }
 
 // --- Stockfish 19 Strict Orthodox FEN Guard & Sanitizer ---
@@ -2017,6 +2346,7 @@ export function toSanitizedProjectionFen(state: GameState): string | null {
     pieces: projected,
     activeZones: [],
     extraTurnsRemaining: 0,
+    timeStopSource: null,
   };
   if (isKingInCheck(projState, oppositeColor(state.turn))) {
     return null;
@@ -2182,6 +2512,7 @@ export function createGameStateFromPieces(
     activeZones: [],
     extraTurnsRemaining: 0,
     timeStopOwner: null,
+    timeStopSource: null,
     positionCounts: {},
     status: 'playing',
     winner: null,
@@ -2370,3 +2701,46 @@ export function computeMaterialSummary(pieces: Piece[]): {
   }
   return { whiteScore, blackScore, advantage: whiteScore - blackScore };
 }
+
+/**
+ * Returns the canonical chess full-move count played in a match.
+ * A full move is one White + Black turn pair (e.g., Fool's Mate = 2 moves / 4 plies,
+ * Scholar's Mate = 4 moves / 7 plies), and extra stopped-time turns (DIO ZA WARUDO)
+ * stay anchored to the same move number rather than inflating the total.
+ */
+export function getMatchMoveCount(history: HistorySnapshot[]): number {
+  if (history.length === 0) return 0;
+  const firstMoveNum = history[0].stateBefore.fullmoveNumber;
+  const lastMoveNum = history[history.length - 1].stateBefore.fullmoveNumber;
+  return Math.max(1, lastMoveNum - firstMoveNum + 1);
+}
+
+export interface MoveTableRow {
+  moveNum: number;
+  white?: HistorySnapshot;
+  black?: HistorySnapshot;
+}
+
+/**
+ * Groups move snapshots into White/Black move-table rows using actual mover color
+ * and canonical fullmoveNumber, keeping columns aligned even across DIO Time Stop
+ * extra turns or custom positions starting on Black's turn.
+ */
+export function groupHistoryIntoMoveRows(history: HistorySnapshot[]): MoveTableRow[] {
+  const rows: MoveTableRow[] = [];
+  for (const snap of history) {
+    const moveNum = snap.stateBefore.fullmoveNumber;
+    if (snap.mover === 'w') {
+      rows.push({ moveNum, white: snap });
+    } else {
+      const last = rows[rows.length - 1];
+      if (last && last.moveNum === moveNum && !last.black) {
+        last.black = snap;
+      } else {
+        rows.push({ moveNum, black: snap });
+      }
+    }
+  }
+  return rows;
+}
+

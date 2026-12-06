@@ -1,0 +1,946 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ===== Global Primitives =====
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidUsernameId(name) {
+      return name is string && name.size() >= 3 && name.size() <= 18 && name.matches('^[a-z0-9_]{3,18}$');
+    }
+
+    function isValidDisplayName(name) {
+      return name is string && name.size() >= 3 && name.size() <= 18 && name.matches('^[a-zA-Z0-9_]{3,18}$');
+    }
+
+    function isValidRoomCode(code) {
+      return code is string && code.size() == 6 && code.matches('^[A-Z0-9]{6}$');
+    }
+
+    function isValidMode(mode) {
+      return mode is string && mode in ['normal', 'buffed', 'requiem', 'anime_chaos'];
+    }
+
+    function isValidTimeControl(tc) {
+      return tc is int && tc in [0, 180, 300, 600];
+    }
+
+    function isValidColor(c) {
+      return c is string && c in ['w', 'b'];
+    }
+
+    function isValidOutcome(o) {
+      return o is string && o in [
+        'playing',
+        'checkmate',
+        'stalemate',
+        'draw_repetition',
+        'draw_fifty',
+        'draw_agreement',
+        'resigned',
+        'timeout',
+        'king_captured'
+      ];
+    }
+
+    function isValidAvatarUrl(url) {
+      return url == null || (
+        url is string &&
+        url.size() >= 15 &&
+        url.size() <= 80000 &&
+        url.matches('^data:image/(webp|jpeg|png|gif);base64,[A-Za-z0-9+/=]+$')
+      );
+    }
+
+    // ===== Entity Validation Blueprints =====
+    function isValidUsernameDoc(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'createdAt']) &&
+        isValidId(data.uid) &&
+        isValidDisplayName(data.displayName) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidUserDoc(data) {
+      return data.keys().hasAll(['displayName', 'normalizedName', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['displayName', 'normalizedName', 'avatarUrl', 'createdAt', 'updatedAt']) &&
+        isValidDisplayName(data.displayName) &&
+        isValidUsernameId(data.normalizedName) &&
+        data.displayName.lower() == data.normalizedName &&
+        (!('avatarUrl' in data) || isValidAvatarUrl(data.avatarUrl)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidQueueDoc(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'mode', 'timeControl', 'status', 'matchId', 'joinedAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'avatarUrl', 'mode', 'timeControl', 'status', 'matchId', 'joinedAt']) &&
+        isValidId(data.uid) &&
+        isValidDisplayName(data.displayName) &&
+        (!('avatarUrl' in data) || isValidAvatarUrl(data.avatarUrl)) &&
+        isValidMode(data.mode) &&
+        isValidTimeControl(data.timeControl) &&
+        data.status is string && data.status in ['waiting', 'matched'] &&
+        (data.matchId == null || isValidId(data.matchId)) &&
+        data.joinedAt is timestamp;
+    }
+
+    function isValidRoomDoc(data) {
+      return data.keys().hasAll([
+          'roomCode',
+          'hostUid',
+          'hostDisplayName',
+          'guestUid',
+          'guestDisplayName',
+          'mode',
+          'timeControl',
+          'status',
+          'matchId',
+          'customPieces',
+          'customTurn',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'roomCode',
+          'hostUid',
+          'hostDisplayName',
+          'hostAvatarUrl',
+          'guestUid',
+          'guestDisplayName',
+          'guestAvatarUrl',
+          'mode',
+          'timeControl',
+          'status',
+          'matchId',
+          'customPieces',
+          'customTurn',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidRoomCode(data.roomCode) &&
+        isValidId(data.hostUid) &&
+        isValidDisplayName(data.hostDisplayName) &&
+        (!('hostAvatarUrl' in data) || isValidAvatarUrl(data.hostAvatarUrl)) &&
+        (data.guestUid == null || isValidId(data.guestUid)) &&
+        (data.guestDisplayName == null || isValidDisplayName(data.guestDisplayName)) &&
+        (!('guestAvatarUrl' in data) || isValidAvatarUrl(data.guestAvatarUrl)) &&
+        isValidMode(data.mode) &&
+        isValidTimeControl(data.timeControl) &&
+        data.status is string && data.status in ['open', 'ready', 'started', 'cancelled'] &&
+        (data.matchId == null || isValidId(data.matchId)) &&
+        data.customPieces is list &&
+        data.customPieces.size() <= 64 &&
+        isValidColor(data.customTurn) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPlayerEntry(entry) {
+      return entry is map &&
+        entry.keys().hasAll(['uid', 'displayName']) &&
+        entry.keys().hasOnly(['uid', 'displayName', 'avatarUrl']) &&
+        isValidId(entry.uid) &&
+        isValidDisplayName(entry.displayName) &&
+        (!('avatarUrl' in entry) || isValidAvatarUrl(entry.avatarUrl));
+    }
+
+    function isValidClocks(clocks) {
+      return clocks is map &&
+        clocks.keys().hasAll(['whiteMs', 'blackMs', 'lastTickAt', 'clockPausedUntil']) &&
+        clocks.keys().hasOnly(['whiteMs', 'blackMs', 'lastTickAt', 'clockPausedUntil']) &&
+        (clocks.whiteMs is int || clocks.whiteMs is float) && clocks.whiteMs >= 0 && clocks.whiteMs <= 86400000 &&
+        (clocks.blackMs is int || clocks.blackMs is float) && clocks.blackMs >= 0 && clocks.blackMs <= 86400000 &&
+        (clocks.lastTickAt is int || clocks.lastTickAt is float) && clocks.lastTickAt >= 0 &&
+        (clocks.clockPausedUntil is int || clocks.clockPausedUntil is float) && clocks.clockPausedUntil >= 0;
+    }
+
+    function isValidRematchOffers(offers) {
+      return offers is map &&
+        offers.keys().hasAll(['w', 'b']) &&
+        offers.keys().hasOnly(['w', 'b']) &&
+        offers.w is bool &&
+        offers.b is bool;
+    }
+
+    function isValidStateSnapshot(snap) {
+      return snap is map &&
+        snap.keys().hasAll([
+          'pieces',
+          'turn',
+          'castling',
+          'enPassantTarget',
+          'halfmoveClock',
+          'fullmoveNumber',
+          'activeZones',
+          'extraTurnsRemaining',
+          'timeStopOwner',
+          'positionCounts',
+          'status',
+          'winner',
+          'inCheck'
+        ]) &&
+        snap.pieces is list && snap.pieces.size() <= 64 &&
+        isValidColor(snap.turn) &&
+        snap.castling is map &&
+        snap.halfmoveClock is int && snap.halfmoveClock >= 0 && snap.halfmoveClock <= 500 &&
+        snap.fullmoveNumber is int && snap.fullmoveNumber >= 1 && snap.fullmoveNumber <= 2000 &&
+        snap.activeZones is list && snap.activeZones.size() <= 16 &&
+        snap.extraTurnsRemaining is int && snap.extraTurnsRemaining >= 0 && snap.extraTurnsRemaining <= 10 &&
+        (snap.timeStopOwner == null || isValidColor(snap.timeStopOwner)) &&
+        snap.positionCounts is map &&
+        isValidOutcome(snap.status) &&
+        (snap.winner == null || snap.winner in ['w', 'b', 'draw']) &&
+        (snap.inCheck == null || isValidColor(snap.inCheck));
+    }
+
+    function isValidLastAction(action) {
+      return action == null || (
+        action is map &&
+        action.keys().hasAll(['seq', 'actorUid', 'type', 'payload', 'cutsceneMs', 'serverTimestamp']) &&
+        action.keys().hasOnly(['seq', 'actorUid', 'type', 'payload', 'cutsceneMs', 'san', 'serverTimestamp']) &&
+        action.seq is int && action.seq >= 1 && action.seq <= 10000 &&
+        isValidId(action.actorUid) &&
+        action.type is string && action.type in ['move', 'skill', 'pass', 'rewind', 'resign', 'draw', 'timeout'] &&
+        (action.payload == null || action.payload is map) &&
+        action.cutsceneMs is int && action.cutsceneMs >= 0 && action.cutsceneMs <= 20000 &&
+        (!('san' in action) || (action.san is string && action.san.size() <= 64)) &&
+        (action.serverTimestamp is int || action.serverTimestamp is timestamp)
+      );
+    }
+
+    function isValidMatchDoc(data) {
+      return data.keys().hasAll([
+          'id',
+          'mode',
+          'matchSeed',
+          'timeControlSeconds',
+          'status',
+          'outcome',
+          'winner',
+          'whiteUid',
+          'blackUid',
+          'players',
+          'activeTurn',
+          'stateVersion',
+          'stateSnapshot',
+          'lastAction',
+          'clocks',
+          'drawOfferBy',
+          'rematchOffers',
+          'rematchMatchId',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id',
+          'mode',
+          'matchSeed',
+          'timeControlSeconds',
+          'status',
+          'outcome',
+          'winner',
+          'whiteUid',
+          'blackUid',
+          'players',
+          'activeTurn',
+          'stateVersion',
+          'stateSnapshot',
+          'lastAction',
+          'clocks',
+          'drawOfferBy',
+          'rematchOffers',
+          'rematchMatchId',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidMode(data.mode) &&
+        data.matchSeed is int && data.matchSeed >= 0 && data.matchSeed <= 2147483647 &&
+        isValidTimeControl(data.timeControlSeconds) &&
+        data.status is string && data.status in ['playing', 'finished'] &&
+        isValidOutcome(data.outcome) &&
+        (data.winner == null || (data.winner is string && data.winner in ['w', 'b', 'draw'])) &&
+        isValidId(data.whiteUid) &&
+        isValidId(data.blackUid) &&
+        data.whiteUid != data.blackUid &&
+        data.players is map &&
+        data.players.keys().hasAll(['w', 'b']) &&
+        data.players.keys().hasOnly(['w', 'b']) &&
+        isValidPlayerEntry(data.players.w) &&
+        isValidPlayerEntry(data.players.b) &&
+        data.players.w.uid == data.whiteUid &&
+        data.players.b.uid == data.blackUid &&
+        isValidColor(data.activeTurn) &&
+        data.stateVersion is int && data.stateVersion >= 0 && data.stateVersion <= 10000 &&
+        isValidStateSnapshot(data.stateSnapshot) &&
+        isValidLastAction(data.lastAction) &&
+        isValidClocks(data.clocks) &&
+        (data.drawOfferBy == null || isValidColor(data.drawOfferBy)) &&
+        isValidRematchOffers(data.rematchOffers) &&
+        (data.rematchMatchId == null || isValidId(data.rematchMatchId)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isMatchParticipant(data) {
+      return request.auth.uid == data.whiteUid || request.auth.uid == data.blackUid;
+    }
+
+    function actorColorInMatch(data) {
+      return request.auth.uid == data.whiteUid ? 'w' : 'b';
+    }
+
+    function opponentColorInMatch(data) {
+      return request.auth.uid == data.whiteUid ? 'b' : 'w';
+    }
+
+    function isActiveTurnActor(data) {
+      return (data.activeTurn == 'w' && request.auth.uid == data.whiteUid) ||
+        (data.activeTurn == 'b' && request.auth.uid == data.blackUid);
+    }
+
+    function isValidPresenceDoc(data) {
+      return data.keys().hasAll(['uid', 'status', 'lastSeen']) &&
+        data.keys().hasOnly(['uid', 'status', 'lastSeen', 'displayName']) &&
+        isValidId(data.uid) &&
+        data.status is string && data.status == 'online' &&
+        (!('displayName' in data) || isValidDisplayName(data.displayName)) &&
+        data.lastSeen is timestamp;
+    }
+
+    function isValidPublicPlayerDoc(data) {
+      return data.keys().hasAll([
+          'uid',
+          'displayName',
+          'normalizedName',
+          'gamesPlayed',
+          'wins',
+          'losses',
+          'draws',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid',
+          'displayName',
+          'normalizedName',
+          'avatarUrl',
+          'gamesPlayed',
+          'wins',
+          'losses',
+          'draws',
+          'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        isValidDisplayName(data.displayName) &&
+        isValidUsernameId(data.normalizedName) &&
+        data.displayName.lower() == data.normalizedName &&
+        (!('avatarUrl' in data) || isValidAvatarUrl(data.avatarUrl)) &&
+        data.gamesPlayed is int && data.gamesPlayed >= 0 && data.gamesPlayed <= 100000 &&
+        data.wins is int && data.wins >= 0 && data.wins <= 100000 &&
+        data.losses is int && data.losses >= 0 && data.losses <= 100000 &&
+        data.draws is int && data.draws >= 0 && data.draws <= 100000 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidFriendDoc(data) {
+      return data.keys().hasAll(['friendUid', 'displayName', 'normalizedName', 'addedAt']) &&
+        data.keys().hasOnly(['friendUid', 'displayName', 'normalizedName', 'addedAt']) &&
+        isValidId(data.friendUid) &&
+        isValidDisplayName(data.displayName) &&
+        isValidUsernameId(data.normalizedName) &&
+        data.displayName.lower() == data.normalizedName &&
+        data.addedAt is timestamp;
+    }
+
+    function isValidFriendRequestDoc(data) {
+      return data.keys().hasAll([
+          'id',
+          'fromUid',
+          'fromDisplayName',
+          'fromNormalizedName',
+          'toUid',
+          'toDisplayName',
+          'toNormalizedName',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id',
+          'fromUid',
+          'fromDisplayName',
+          'fromNormalizedName',
+          'toUid',
+          'toDisplayName',
+          'toNormalizedName',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.fromUid) &&
+        isValidDisplayName(data.fromDisplayName) &&
+        isValidUsernameId(data.fromNormalizedName) &&
+        data.fromDisplayName.lower() == data.fromNormalizedName &&
+        isValidId(data.toUid) &&
+        isValidDisplayName(data.toDisplayName) &&
+        isValidUsernameId(data.toNormalizedName) &&
+        data.toDisplayName.lower() == data.toNormalizedName &&
+        data.fromUid != data.toUid &&
+        data.status is string && data.status in ['pending', 'accepted', 'declined'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidChatText(t) {
+      return t is string && t.size() >= 1 && t.size() <= 240;
+    }
+
+    function isValidMatchChatMessageDoc(data) {
+      return data.keys().hasAll(['id', 'matchId', 'senderUid', 'senderName', 'text', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'matchId', 'senderUid', 'senderName', 'text', 'createdAt']) &&
+        isValidId(data.id) &&
+        isValidId(data.matchId) &&
+        isValidId(data.senderUid) &&
+        isValidDisplayName(data.senderName) &&
+        isValidChatText(data.text) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidRoomChatMessageDoc(data) {
+      return data.keys().hasAll(['id', 'roomCode', 'senderUid', 'senderName', 'text', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'roomCode', 'senderUid', 'senderName', 'text', 'createdAt']) &&
+        isValidId(data.id) &&
+        isValidRoomCode(data.roomCode) &&
+        isValidId(data.senderUid) &&
+        isValidDisplayName(data.senderName) &&
+        isValidChatText(data.text) &&
+        data.createdAt is timestamp;
+    }
+
+    function isParentMatchParticipant(matchId) {
+      return exists(/databases/$(database)/documents/matches/$(matchId)) && (
+        get(/databases/$(database)/documents/matches/$(matchId)).data.whiteUid == request.auth.uid ||
+        get(/databases/$(database)/documents/matches/$(matchId)).data.blackUid == request.auth.uid
+      );
+    }
+
+    function isParentRoomParticipant(roomCode) {
+      return exists(/databases/$(database)/documents/rooms/$(roomCode)) && (
+        get(/databases/$(database)/documents/rooms/$(roomCode)).data.hostUid == request.auth.uid ||
+        get(/databases/$(database)/documents/rooms/$(roomCode)).data.guestUid == request.auth.uid
+      );
+    }
+
+    // ===== 1. /usernames/{normalizedName} =====
+    // Globally unique, immutable username reservations
+    match /usernames/{normalizedName} {
+      allow get: if isSignedIn() && isValidUsernameId(normalizedName);
+      allow list: if false;
+      allow create: if isSignedIn() &&
+        isValidUsernameId(normalizedName) &&
+        isValidUsernameDoc(incoming()) &&
+        incoming().displayName.lower() == normalizedName &&
+        incoming().uid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        !exists(/databases/$(database)/documents/usernames/$(normalizedName)) &&
+        existsAfter(/databases/$(database)/documents/users/$(request.auth.uid));
+      allow update, delete: if false;
+    }
+
+    // ===== 2. /users/{uid} =====
+    // Owner-isolated player identity profile (no PII)
+    match /users/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && request.auth.uid == uid;
+      allow list: if false;
+      allow create: if isSignedIn() &&
+        isValidId(uid) &&
+        request.auth.uid == uid &&
+        isValidUserDoc(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        existsAfter(/databases/$(database)/documents/usernames/$(incoming().normalizedName));
+      allow update: if isSignedIn() &&
+        isValidId(uid) &&
+        request.auth.uid == uid &&
+        isValidUserDoc(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().normalizedName == existing().normalizedName &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'avatarUrl', 'updatedAt']);
+      allow delete: if false;
+
+      // Owner-isolated Friends list for Chess Players tab
+      match /friends/{friendUid} {
+        allow get, list: if isSignedIn() && isValidId(uid) && request.auth.uid == uid;
+        allow create: if isSignedIn() &&
+          isValidId(uid) &&
+          isValidId(friendUid) &&
+          request.auth.uid == uid &&
+          friendUid != uid &&
+          isValidFriendDoc(incoming()) &&
+          incoming().friendUid == friendUid &&
+          incoming().addedAt == request.time;
+        allow update: if false;
+        allow delete: if isSignedIn() && isValidId(uid) && isValidId(friendUid) && request.auth.uid == uid;
+      }
+    }
+
+    // ===== 3. /matchmaking_queue/{uid} =====
+    // Quick Match waiting pool with atomic transaction pairing
+    match /matchmaking_queue/{uid} {
+      allow get: if isSignedIn() &&
+        isValidId(uid) &&
+        (resource == null || request.auth.uid == uid || existing().status == 'waiting');
+      allow list: if isSignedIn() && resource.data.status == 'waiting';
+      allow create: if isSignedIn() &&
+        isValidId(uid) &&
+        request.auth.uid == uid &&
+        isValidQueueDoc(incoming()) &&
+        incoming().uid == request.auth.uid &&
+        incoming().status == 'waiting' &&
+        incoming().matchId == null &&
+        incoming().joinedAt == request.time;
+      allow update: if isSignedIn() &&
+        isValidId(uid) &&
+        isValidQueueDoc(incoming()) &&
+        incoming().uid == existing().uid &&
+        (
+          // Action: Pair another waiting player atomically into a newly created match
+          (
+            existing().status == 'waiting' &&
+            request.auth.uid != uid &&
+            incoming().status == 'matched' &&
+            incoming().matchId is string &&
+            isValidId(incoming().matchId) &&
+            incoming().displayName == existing().displayName &&
+            incoming().mode == existing().mode &&
+            incoming().timeControl == existing().timeControl &&
+            incoming().joinedAt == existing().joinedAt &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'matchId']) &&
+            existsAfter(/databases/$(database)/documents/matches/$(incoming().matchId)) &&
+            (
+              getAfter(/databases/$(database)/documents/matches/$(incoming().matchId)).data.whiteUid == uid ||
+              getAfter(/databases/$(database)/documents/matches/$(incoming().matchId)).data.blackUid == uid
+            )
+          ) ||
+          // Action: Owner updates or re-queues their own ticket (from waiting or previously matched state)
+          (
+            request.auth.uid == uid &&
+            incoming().status == 'waiting' &&
+            incoming().matchId == null &&
+            incoming().joinedAt == request.time &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName',
+              'avatarUrl',
+              'mode',
+              'timeControl',
+              'status',
+              'matchId',
+              'joinedAt'
+            ])
+          )
+        );
+      allow delete: if isSignedIn() && isValidId(uid) && request.auth.uid == uid;
+    }
+
+    // ===== 4. /rooms/{roomCode} =====
+    // Private 6-character invite rooms (Play a Friend)
+    match /rooms/{roomCode} {
+      allow get: if isSignedIn() && isValidRoomCode(roomCode);
+      allow list: if false;
+      allow create: if isSignedIn() &&
+        isValidRoomCode(roomCode) &&
+        isValidRoomDoc(incoming()) &&
+        incoming().roomCode == roomCode &&
+        incoming().hostUid == request.auth.uid &&
+        incoming().guestUid == null &&
+        incoming().guestDisplayName == null &&
+        (!('guestAvatarUrl' in incoming()) || incoming().guestAvatarUrl == null) &&
+        incoming().status == 'open' &&
+        incoming().matchId == null &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isSignedIn() &&
+        isValidRoomCode(roomCode) &&
+        isValidRoomDoc(incoming()) &&
+        incoming().roomCode == existing().roomCode &&
+        incoming().hostUid == existing().hostUid &&
+        incoming().hostDisplayName == existing().hostDisplayName &&
+        incoming().mode == existing().mode &&
+        incoming().timeControl == existing().timeControl &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          // Action 1: Invited friend joins open room -> enters ready staging room
+          (
+            existing().status == 'open' &&
+            existing().guestUid == null &&
+            request.auth.uid != existing().hostUid &&
+            incoming().guestUid == request.auth.uid &&
+            incoming().guestDisplayName is string &&
+            incoming().status == 'ready' &&
+            incoming().matchId == null &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['guestUid', 'guestDisplayName', 'guestAvatarUrl', 'status', 'updatedAt'])
+          ) ||
+          // Action 2: Room host customizes starting pieces while staging room is open or ready
+          (
+            existing().status in ['open', 'ready'] &&
+            request.auth.uid == existing().hostUid &&
+            incoming().guestUid == existing().guestUid &&
+            incoming().guestDisplayName == existing().guestDisplayName &&
+            incoming().status == existing().status &&
+            incoming().matchId == null &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['customPieces', 'customTurn', 'updatedAt'])
+          ) ||
+          // Action 3: Room host launches the live match from custom starting pieces
+          (
+            existing().status == 'ready' &&
+            existing().guestUid != null &&
+            request.auth.uid == existing().hostUid &&
+            incoming().guestUid == existing().guestUid &&
+            incoming().guestDisplayName == existing().guestDisplayName &&
+            incoming().status == 'started' &&
+            incoming().matchId is string &&
+            isValidId(incoming().matchId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status',
+              'matchId',
+              'customPieces',
+              'customTurn',
+              'updatedAt'
+            ]) &&
+            existsAfter(/databases/$(database)/documents/matches/$(incoming().matchId)) &&
+            (
+              getAfter(/databases/$(database)/documents/matches/$(incoming().matchId)).data.whiteUid == existing().hostUid ||
+              getAfter(/databases/$(database)/documents/matches/$(incoming().matchId)).data.blackUid == existing().hostUid
+            ) &&
+            (
+              getAfter(/databases/$(database)/documents/matches/$(incoming().matchId)).data.whiteUid == existing().guestUid ||
+              getAfter(/databases/$(database)/documents/matches/$(incoming().matchId)).data.blackUid == existing().guestUid
+            )
+          ) ||
+          // Action 4: Joined guest leaves staging room -> returns room to open
+          (
+            existing().status == 'ready' &&
+            request.auth.uid == existing().guestUid &&
+            incoming().guestUid == null &&
+            incoming().guestDisplayName == null &&
+            (!('guestAvatarUrl' in incoming()) || incoming().guestAvatarUrl == null) &&
+            incoming().status == 'open' &&
+            incoming().matchId == null &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['guestUid', 'guestDisplayName', 'guestAvatarUrl', 'status', 'updatedAt'])
+          ) ||
+          // Action 5: Host cancels open or ready room
+          (
+            existing().status in ['open', 'ready'] &&
+            request.auth.uid == existing().hostUid &&
+            incoming().status == 'cancelled' &&
+            incoming().matchId == null &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          ) ||
+          // Action 6: Host or joined guest syncs their own custom profile picture
+          (
+            existing().status in ['open', 'ready'] &&
+            (
+              (
+                request.auth.uid == existing().hostUid &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['hostAvatarUrl', 'updatedAt'])
+              ) ||
+              (
+                existing().guestUid != null &&
+                request.auth.uid == existing().guestUid &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['guestAvatarUrl', 'updatedAt'])
+              )
+            )
+          )
+        );
+      allow delete: if isSignedIn() && isValidRoomCode(roomCode) && existing().hostUid == request.auth.uid;
+
+      // Custom/Private Room live chat subcollection
+      match /messages/{messageId} {
+        allow get: if isSignedIn() &&
+          isValidRoomCode(roomCode) &&
+          isValidId(messageId) &&
+          isParentRoomParticipant(roomCode);
+        allow list: if isSignedIn() &&
+          resource.data.roomCode == roomCode &&
+          isParentRoomParticipant(roomCode);
+        allow create: if isSignedIn() &&
+          isValidRoomCode(roomCode) &&
+          isValidId(messageId) &&
+          isValidRoomChatMessageDoc(incoming()) &&
+          incoming().id == messageId &&
+          incoming().roomCode == roomCode &&
+          incoming().senderUid == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          isParentRoomParticipant(roomCode);
+        allow update, delete: if false;
+      }
+    }
+
+    // ===== 5. /matches/{matchId} =====
+    // Live two-player matches with turn-verified atomic stateVersion increments & terminal state lock
+    match /matches/{matchId} {
+      allow get: if isSignedIn() && isValidId(matchId) && (resource == null || isMatchParticipant(existing()));
+      allow list: if false;
+      allow create: if isSignedIn() &&
+        isValidId(matchId) &&
+        isValidMatchDoc(incoming()) &&
+        incoming().id == matchId &&
+        isMatchParticipant(incoming()) &&
+        incoming().status == 'playing' &&
+        incoming().outcome == 'playing' &&
+        incoming().winner == null &&
+        incoming().stateVersion == 0 &&
+        incoming().lastAction == null &&
+        incoming().drawOfferBy == null &&
+        incoming().rematchOffers.w == false &&
+        incoming().rematchOffers.b == false &&
+        incoming().rematchMatchId == null &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isSignedIn() &&
+        isValidId(matchId) &&
+        isValidMatchDoc(incoming()) &&
+        isMatchParticipant(existing()) &&
+        incoming().id == existing().id &&
+        incoming().mode == existing().mode &&
+        incoming().matchSeed == existing().matchSeed &&
+        incoming().timeControlSeconds == existing().timeControlSeconds &&
+        incoming().whiteUid == existing().whiteUid &&
+        incoming().blackUid == existing().blackUid &&
+        incoming().players.w.uid == existing().players.w.uid &&
+        incoming().players.w.displayName == existing().players.w.displayName &&
+        incoming().players.b.uid == existing().players.b.uid &&
+        incoming().players.b.displayName == existing().players.b.displayName &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          // Action 1: Active player commits a move, skill, pass, or Return-to-Zero rewind
+          (
+            existing().status == 'playing' &&
+            isActiveTurnActor(existing()) &&
+            incoming().stateVersion == existing().stateVersion + 1 &&
+            incoming().lastAction != null &&
+            incoming().lastAction.actorUid == request.auth.uid &&
+            incoming().rematchMatchId == null &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'activeTurn',
+              'stateVersion',
+              'stateSnapshot',
+              'lastAction',
+              'clocks',
+              'status',
+              'outcome',
+              'winner',
+              'drawOfferBy',
+              'updatedAt'
+            ])
+          ) ||
+          // Action 2: Participant offers draw for their own color or clears an existing draw offer
+          (
+            existing().status == 'playing' &&
+            incoming().status == 'playing' &&
+            incoming().outcome == 'playing' &&
+            incoming().winner == null &&
+            incoming().stateVersion == existing().stateVersion &&
+            (incoming().drawOfferBy == null || incoming().drawOfferBy == actorColorInMatch(existing())) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['drawOfferBy', 'updatedAt'])
+          ) ||
+          // Action 3: Resign (self only), accept opponent's draw offer, or claim timeout
+          (
+            existing().status == 'playing' &&
+            incoming().status == 'finished' &&
+            incoming().stateVersion == existing().stateVersion &&
+            incoming().drawOfferBy == null &&
+            incoming().lastAction != null &&
+            incoming().lastAction.actorUid == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status',
+              'outcome',
+              'winner',
+              'drawOfferBy',
+              'clocks',
+              'lastAction',
+              'updatedAt'
+            ]) &&
+            (
+              // Resign: actor can only forfeit for their own color
+              (
+                incoming().outcome == 'resigned' &&
+                incoming().winner == opponentColorInMatch(existing())
+              ) ||
+              // Accept Draw: only valid if opponent currently has an active draw offer
+              (
+                incoming().outcome == 'draw_agreement' &&
+                incoming().winner == 'draw' &&
+                existing().drawOfferBy == opponentColorInMatch(existing())
+              ) ||
+              // Timeout: only valid on timed games when flagged side is at 0ms
+              (
+                incoming().outcome == 'timeout' &&
+                existing().timeControlSeconds > 0 &&
+                (
+                  (incoming().winner == 'w' && incoming().clocks.blackMs == 0) ||
+                  (incoming().winner == 'b' && incoming().clocks.whiteMs == 0)
+                )
+              )
+            )
+          ) ||
+          // Action 4: Post-game rematch negotiation (each player toggles own flag; match outcome locked)
+          (
+            existing().status == 'finished' &&
+            incoming().status == 'finished' &&
+            incoming().outcome == existing().outcome &&
+            incoming().winner == existing().winner &&
+            incoming().stateVersion == existing().stateVersion &&
+            incoming().activeTurn == existing().activeTurn &&
+            existing().rematchMatchId == null &&
+            (
+              (request.auth.uid == existing().whiteUid && incoming().rematchOffers.b == existing().rematchOffers.b) ||
+              (request.auth.uid == existing().blackUid && incoming().rematchOffers.w == existing().rematchOffers.w)
+            ) &&
+            (
+              incoming().rematchMatchId == null ||
+              (
+                incoming().rematchOffers.w == true &&
+                incoming().rematchOffers.b == true &&
+                existsAfter(/databases/$(database)/documents/matches/$(incoming().rematchMatchId))
+              )
+            ) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['rematchOffers', 'rematchMatchId', 'updatedAt'])
+          ) ||
+          // Action 5: Participant updates their own profile avatar without changing match state
+          (
+            incoming().status == existing().status &&
+            incoming().outcome == existing().outcome &&
+            incoming().winner == existing().winner &&
+            incoming().stateVersion == existing().stateVersion &&
+            incoming().activeTurn == existing().activeTurn &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['players', 'updatedAt']) &&
+            (
+              (request.auth.uid == existing().whiteUid && incoming().players.b == existing().players.b) ||
+              (request.auth.uid == existing().blackUid && incoming().players.w == existing().players.w)
+            )
+          )
+        );
+      allow delete: if false;
+
+      // Online Match live chat subcollection restricted strictly to the two match participants
+      match /messages/{messageId} {
+        allow get: if isSignedIn() &&
+          isValidId(matchId) &&
+          isValidId(messageId) &&
+          isParentMatchParticipant(matchId);
+        allow list: if isSignedIn() &&
+          resource.data.matchId == matchId &&
+          isParentMatchParticipant(matchId);
+        allow create: if isSignedIn() &&
+          isValidId(matchId) &&
+          isValidId(messageId) &&
+          isValidMatchChatMessageDoc(incoming()) &&
+          incoming().id == messageId &&
+          incoming().matchId == matchId &&
+          incoming().senderUid == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          isParentMatchParticipant(matchId);
+        allow update, delete: if false;
+      }
+    }
+
+    // ===== 6. /presence/{uid} =====
+    // Ephemeral server-timestamped heartbeats for live global online player count (no PII)
+    match /presence/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && (resource == null || resource.data.status == 'online');
+      allow list: if isSignedIn() && resource.data.status == 'online';
+      allow create: if isSignedIn() &&
+        isValidId(uid) &&
+        request.auth.uid == uid &&
+        isValidPresenceDoc(incoming()) &&
+        incoming().uid == request.auth.uid &&
+        incoming().lastSeen == request.time;
+      allow update: if isSignedIn() &&
+        isValidId(uid) &&
+        request.auth.uid == uid &&
+        isValidPresenceDoc(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().lastSeen == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['lastSeen', 'status', 'displayName']);
+      allow delete: if isSignedIn() && isValidId(uid) && request.auth.uid == uid;
+    }
+
+    // ===== 7. /public_players/{uid} =====
+    // Public-safe player directory for Chess Players tab (username + public record only, no PII)
+    match /public_players/{uid} {
+      allow get, list: if isSignedIn();
+      allow create: if isSignedIn() &&
+        isValidId(uid) &&
+        request.auth.uid == uid &&
+        isValidPublicPlayerDoc(incoming()) &&
+        incoming().uid == request.auth.uid &&
+        incoming().updatedAt == request.time;
+      allow update: if isSignedIn() &&
+        isValidId(uid) &&
+        request.auth.uid == uid &&
+        isValidPublicPlayerDoc(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().normalizedName == existing().normalizedName &&
+        incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // ===== 8. /friend_requests/{requestId} =====
+    // Mutual friend requests between signed-in players
+    match /friend_requests/{requestId} {
+      allow get: if isSignedIn() &&
+        isValidId(requestId) &&
+        (resource == null || existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid);
+      allow list: if isSignedIn() &&
+        (resource.data.fromUid == request.auth.uid || resource.data.toUid == request.auth.uid);
+      allow create: if isSignedIn() &&
+        isValidId(requestId) &&
+        isValidFriendRequestDoc(incoming()) &&
+        incoming().id == requestId &&
+        incoming().fromUid == request.auth.uid &&
+        incoming().status == 'pending' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/users/$(incoming().toUid));
+      allow update: if isSignedIn() &&
+        isValidId(requestId) &&
+        isValidFriendRequestDoc(incoming()) &&
+        existing().status == 'pending' &&
+        request.auth.uid == existing().toUid &&
+        incoming().status in ['accepted', 'declined'] &&
+        incoming().id == existing().id &&
+        incoming().fromUid == existing().fromUid &&
+        incoming().toUid == existing().toUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+      allow delete: if isSignedIn() &&
+        isValidId(requestId) &&
+        (existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid);
+    }
+  }
+}

@@ -1,19 +1,114 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { onAuthStateChanged } from 'firebase/auth';
+import { CoachSpeechTone, coachVoice, CoachVoiceInfo } from './audio/coachVoice';
 import { soundEngine } from './audio/soundEngine';
+import { DioTimeSkipScreenOverlay } from './components/AnimeMoveVfx';
 import { EditorBrush } from './components/BoardEditor';
-import { ChessBoard } from './components/ChessBoard';
+import { BoardOptionsPopover } from './components/BoardOptionsPopover';
+import { ChessBoard, BoardReviewOverlay } from './components/ChessBoard';
+import { ChessPlayersPanel } from './components/ChessPlayersPanel';
+import { CoachReviewPanel, RetryFeedbackState } from './components/CoachReviewPanel';
 import { EvalBar } from './components/EvalBar';
 import { GameReviewModal } from './components/GameReviewModal';
+import { OnlineAccountModal } from './components/OnlineAccountModal';
+import { AdminTagBadge, OnlineChatBar } from './components/OnlineChatBar';
+import { OnlineLobbyPanel } from './components/OnlineLobbyPanel';
+import { CodexPreviewPiece, PieceCodexCard } from './components/PieceCodexCard';
 import { DyingPiece } from './components/PieceLayer';
 import { PlayerBar } from './components/PlayerBar';
-import { SidePanel, SideTabId } from './components/SidePanel';
+import { HistorySubTab, NewGameSubTab, SidePanel, SideTabId } from './components/SidePanel';
 import { SkillBar } from './components/SkillBar';
+import { StatisticsModal } from './components/StatisticsModal';
+import { WelcomeModal } from './components/WelcomeModal';
+import { isSpecialCodexPiece } from './data/pieceCodex';
 import { ChessPieceSvg } from './data/skins';
-import { runGameReview } from './engine/gameReview';
+import { auth, extractReadableErrorMessage, testFirestoreConnection } from './lib/firebase';
+import { fetchUserProfile, signOutOnlineAccount, updateUserAvatar } from './multiplayer/account';
+import {
+  sendMatchChatMessage,
+  sendRoomChatMessage,
+  subscribeMatchChat,
+  subscribeRoomChat,
+} from './multiplayer/chat';
+import {
+  acceptDrawOfferOnline,
+  cancelPrivateRoom,
+  claimOnlineTimeout,
+  commitOnlineActionTransaction,
+  createPrivateRoom,
+  joinPrivateRoom,
+  joinQuickMatchQueue,
+  leavePrivateRoomGuest,
+  leaveQuickMatchQueue,
+  offerOrClearDrawOnline,
+  requestOrAcceptRematchOnline,
+  resignOnlineMatch,
+  startPrivateRoomMatch,
+  subscribeMyQueueTicket,
+  subscribeOnlineMatch,
+  subscribePrivateRoom,
+  subscribeQueueCounts,
+  updateMatchPlayerAvatar,
+  updatePrivateRoomAvatar,
+  updatePrivateRoomBoard,
+} from './multiplayer/matchmaking';
+import {
+  buildCustomOnlineState,
+  createOnlineModeState,
+  generateMatchSeed,
+  getActionCutsceneMs,
+  getBoardOrientationColors,
+  getLiveClockRemainingMs,
+  mirrorPieceSpecs,
+  normalizeRoomCode,
+  serializePiecesToSpecs,
+  shouldFlipBoardForPlayer,
+  shouldFlipStagingBoard,
+} from './multiplayer/modes';
+import {
+  startPresenceHeartbeat,
+  subscribeGlobalOnlinePresence,
+} from './multiplayer/presence';
+import {
+  acceptFriendRequest,
+  addFriendByProfile,
+  declineOrCancelFriendRequest,
+  FriendEntry,
+  FriendRequestEntry,
+  PublicPlayerEntry,
+  removeFriend,
+  sendFriendRequestByProfile,
+  sendFriendRequestByUsername,
+  subscribeFriendRequests,
+  subscribeFriends,
+  subscribePublicPlayers,
+  syncPublicPlayerProfile,
+} from './multiplayer/players';
+import {
+  ChatMessageEntry,
+  isAdminUsername,
+  ONLINE_MODE_BY_ID,
+  OnlineActionType,
+  OnlineMatchDoc,
+  OnlineModeId,
+  OnlineTimeControl,
+  OnlineUserProfile,
+  PrivateRoomDoc,
+  PrivateRoomPieceSpec,
+  QueueCounts,
+} from './multiplayer/types';
+import { getAnimeMoveVfxPlan } from './engine/animeMoveVfx';
+import {
+  formatEvalLabel,
+  MOVE_CLASSIFICATION_META,
+  runGameReview,
+  scoreToNumericCp,
+} from './engine/gameReview';
 import { getHybridEngine } from './engine/hybridEngine';
 import {
-  algebraicToSquare,
   applyMove,
+  BlockedCaptureRejection,
+  chebyshevDist,
   cloneState,
   computeMaterialSummary,
   createGameStateFromPieces,
@@ -21,8 +116,12 @@ import {
   DEFAULT_NINE_EXTRA,
   generateLegalMoves,
   getAreaSquares,
+  getBlockedCaptureAt,
+  getBlockedCapturesForPiece,
+  getCaptureBlockReason,
   getCleaveTargets,
   getHollowPurpleRay,
+  getMatchMoveCount,
   getPieceAt,
   getPieceById,
   getSeriousPunchCone,
@@ -34,6 +133,7 @@ import {
 } from './engine/rules';
 import { EngineHealth } from './engine/stockfishWorker';
 import {
+  AnimeHeroId,
   BoardSkinId,
   ChessMove,
   Color,
@@ -51,29 +151,58 @@ import {
   VfxOverlay,
 } from './engine/types';
 import {
+  CoachVoicePrefs,
   loadBoardSkin,
+  loadCoachVoicePrefs,
   loadCustomPresets,
+  loadEditorDraft,
   loadElo,
   loadMuted,
   loadPieceSkin,
+  loadPlayerAvatar,
+  loadWelcomeSeen,
+  resizeImageFileToAvatarDataUrl,
   saveBoardSkin,
+  saveCoachVoicePrefs,
   saveCustomPresets,
+  saveEditorDraft,
   saveElo,
   saveMuted,
   savePieceSkin,
+  savePlayerAvatar,
+  saveWelcomeSeen,
 } from './utils/storage';
 import {
+  appendMatchRecord,
+  classifyMatchCategory,
+  computePlayerStats,
+  loadMatchHistory,
+  MatchRecord,
+  MatchResult,
+  saveMatchHistory,
+} from './utils/matchHistory';
+import {
   BarChart3,
-  BookOpen,
-  Cpu,
+  Bot,
+  Camera,
+  ChevronRight,
+  Globe,
+  Heart,
+  History,
   LayoutGrid,
-  Palette,
+  LogOut,
   RotateCcw,
+  Settings,
   Swords,
+  Trash2,
+  Upload,
+  User,
   Volume2,
   VolumeX,
   X,
 } from 'lucide-react';
+
+const ONLINE_MATCH_STORAGE_KEY = 'chess_requiem_active_online_match_id';
 
 const INITIAL_EVAL: EvalScore = {
   type: 'cp',
@@ -97,16 +226,19 @@ const MODE_LABELS: Record<GameModeId, string> = {
 export default function App() {
   const engine = useMemo(() => getHybridEngine(), []);
 
-  // Visual skins & audio preferences persisted to localStorage
+  // Visual skins, player PFP & audio preferences persisted to localStorage
   const [boardSkin, setBoardSkin] = useState<BoardSkinId>(() => loadBoardSkin());
   const [pieceSkin, setPieceSkin] = useState<PieceSkinId>(() => loadPieceSkin());
+  const [playerAvatar, setPlayerAvatar] = useState<string | null>(() => loadPlayerAvatar());
+  const [profileMenuOpen, setProfileMenuOpen] = useState<boolean>(false);
+  const pfpFileInputRef = useRef<HTMLInputElement | null>(null);
   const [muted, setMuted] = useState<boolean>(() => {
     const m = loadMuted();
     soundEngine.setMuted(m);
     return m;
   });
 
-  // Match configuration
+  // Match configuration (staged in Play tab — applied to active match on Start New Match)
   const [settings, setSettings] = useState<MatchSettings>(() => ({
     mode: 'classic',
     playerColor: 'w',
@@ -120,6 +252,19 @@ export default function App() {
       pieceTypes: [...DEFAULT_NINE_EXTRA],
     },
   }));
+
+  // Active running offline match settings (decoupled from Play tab staging controls)
+  const [activeMatchConfig, setActiveMatchConfig] = useState<{
+    mode: GameModeId;
+    playerColor: Color;
+    vsHuman: boolean;
+    timeControlSeconds: number;
+  }>({
+    mode: 'classic',
+    playerColor: 'w',
+    vsHuman: false,
+    timeControlSeconds: 300,
+  });
 
   // Core game state & move history
   const [gameState, setGameState] = useState<GameState>(() => createModeState('classic'));
@@ -137,6 +282,45 @@ export default function App() {
   const [dyingPieces, setDyingPieces] = useState<DyingPiece[]>([]);
   const [vfxList, setVfxList] = useState<VfxOverlay[]>([]);
   const [bannerNotice, setBannerNotice] = useState<string | null>(null);
+  const [isShaking, setIsShaking] = useState<boolean>(false);
+  const [zaWarudoAudioPending, setZaWarudoAudioPending] = useState<boolean>(false);
+  const [msLoopPreEndPending, setMsLoopPreEndPending] = useState<boolean>(false);
+  const [dioTimeSkipKey, setDioTimeSkipKey] = useState<number | null>(null);
+  const [piecePositionOverrides, setPiecePositionOverrides] = useState<
+    Record<string, { row: number; col: number }>
+  >({});
+  const [tremblingPieceIds, setTremblingPieceIds] = useState<Set<string>>(() => new Set());
+  const [flingingPieceIds, setFlingingPieceIds] = useState<Set<string>>(() => new Set());
+  const [knockbackImpactSquare, setKnockbackImpactSquare] = useState<{
+    row: number;
+    col: number;
+    heroId?: AnimeHeroId;
+  } | null>(null);
+  const [rejectedCapturePopup, setRejectedCapturePopup] = useState<{
+    id: string;
+    title: string;
+    reason: string;
+    heroId?: AnimeHeroId;
+    targetPiece?: Piece;
+  } | null>(null);
+  const shakeTimerRef = useRef<number | null>(null);
+  const knockbackRecoilTimerRef = useRef<number | null>(null);
+  const knockbackClearTimerRef = useRef<number | null>(null);
+  const rejectedPopupTimerRef = useRef<number | null>(null);
+  const zaWarudoTimerRef = useRef<number | null>(null);
+  const seriousPunchTimerRef = useRef<number | null>(null);
+  const tableFlipCrackTimerRef = useRef<number | null>(null);
+  const tableFlipLaunchTimerRef = useRef<number | null>(null);
+  const tableFlipLandTimerRef = useRef<number | null>(null);
+  const roadRollerTimerRef = useRef<number | null>(null);
+  const unlimitedVoidTimerRef = useRef<number | null>(null);
+  const cleaveTimerRef = useRef<number | null>(null);
+  const malevolentShrineTimerRef = useRef<number | null>(null);
+  const malevolentShrineBellTimerRef = useRef<number | null>(null);
+  const malevolentShrineLoopTimerRef = useRef<number | null>(null);
+  const dioTimeSkipTimerRef = useRef<number | null>(null);
+  const vfxTimersRef = useRef<number[]>([]);
+  const aiDelayUntilRef = useRef<number>(0);
 
   // Clocks (in seconds; null when unlimited)
   const [whiteTime, setWhiteTime] = useState<number | null>(300);
@@ -148,42 +332,509 @@ export default function App() {
   const [aiThinking, setAiThinking] = useState<boolean>(false);
   const aiTurnTokenRef = useRef<number>(0);
 
-  // Right panel tabs & modals
-  const [activeTab, setActiveTab] = useState<SideTabId>('play');
+  // Right panel 4 tabs, Play hover menu & modals
+  const [activeTab, setActiveTab] = useState<SideTabId>('new_game');
+  const [newGameSubTab, setNewGameSubTab] = useState<NewGameSubTab>('online');
+  const [historySubTab, setHistorySubTab] = useState<HistorySubTab>('live');
+  const [playMenuOpen, setPlayMenuOpen] = useState<boolean>(false);
+  const [statsModalOpen, setStatsModalOpen] = useState<boolean>(false);
+  const [boardOptionsOpen, setBoardOptionsOpen] = useState<boolean>(false);
+  const [pastMatches, setPastMatches] = useState<MatchRecord[]>(() => loadMatchHistory());
+  const matchSessionIdRef = useRef<string>(`match_${Date.now()}`);
+  const recordedMatchIdsRef = useRef<Set<string>>(new Set());
   const [gameOverModalOpen, setGameOverModalOpen] = useState<boolean>(false);
 
-  // Game Review state
+  // Game Review & Interactive Coach state
   const [reviewOpen, setReviewOpen] = useState<boolean>(false);
+  const [coachReviewActive, setCoachReviewActive] = useState<boolean>(false);
   const [reviewAnalyzing, setReviewAnalyzing] = useState<boolean>(false);
   const [reviewProgress, setReviewProgress] = useState({ completed: 0, total: 0 });
   const [reviewReport, setReviewReport] = useState<GameReviewReport | null>(null);
+  const [showBadgesOnBoard, setShowBadgesOnBoard] = useState<boolean>(true);
+  const [showBestMoveArrow, setShowBestMoveArrow] = useState<boolean>(true);
+  const [previewBestState, setPreviewBestState] = useState<{
+    state: GameState;
+    evalScore: EvalScore;
+  } | null>(null);
+  const [retryState, setRetryState] = useState<RetryFeedbackState>({ status: 'idle' });
+  const [retryBoardState, setRetryBoardState] = useState<GameState | null>(null);
+  const [coachVoicePrefs, setCoachVoicePrefs] = useState<CoachVoicePrefs>(() =>
+    loadCoachVoicePrefs()
+  );
+  const [availableVoices, setAvailableVoices] = useState<CoachVoiceInfo[]>(() =>
+    coachVoice.getEnglishVoices()
+  );
+  const [coachSpeaking, setCoachSpeaking] = useState<boolean>(false);
+  const voiceSupported = useMemo(() => coachVoice.isSupported(), []);
+  const coachVoicePrefsRef = useRef<CoachVoicePrefs>(coachVoicePrefs);
+  coachVoicePrefsRef.current = coachVoicePrefs;
 
-  // Custom Board Editor state
-  const [editorState, setEditorState] = useState<GameState>(() => createModeState('classic'));
+  // Custom Board Editor state (restored from localStorage draft and preserved across tab switches)
+  const [initialEditorDraft] = useState(() => loadEditorDraft());
+  const [editorState, setEditorState] = useState<GameState>(() => {
+    if (initialEditorDraft) {
+      const pieces: Piece[] = initialEditorDraft.pieces.map((spec) => ({
+        id: makePieceId(`${spec.color}${spec.heroId ?? spec.type}`),
+        color: spec.color,
+        type: spec.type,
+        tier: spec.tier,
+        heroId: spec.heroId,
+        row: spec.row,
+        col: spec.col,
+        hasMoved: false,
+        cooldowns: {},
+        usedOnce: {},
+      }));
+      return createGameStateFromPieces(pieces, initialEditorDraft.turn);
+    }
+    return createModeState('classic');
+  });
   const [editorBrush, setEditorBrush] = useState<EditorBrush>({
     kind: 'piece',
     color: 'w',
     type: 'q',
     tier: 'requiem',
   });
-  const [editorTurn, setEditorTurn] = useState<Color>('w');
+  const [editorTurn, setEditorTurn] = useState<Color>(() => initialEditorDraft?.turn ?? 'w');
   const [presets, setPresets] = useState<CustomPreset[]>(() => loadCustomPresets());
 
-  const isEditorActive = activeTab === 'editor';
+  // Online Multiplayer (Firebase Auth + Firestore) state
+  const [signedInUid, setSignedInUid] = useState<string | null>(null);
+  const [globalOnlineCount, setGlobalOnlineCount] = useState<number | null>(null);
+  const [onlineUids, setOnlineUids] = useState<Set<string>>(() => new Set());
+  const [friends, setFriends] = useState<FriendEntry[]>([]);
+  const [incomingFriendRequests, setIncomingFriendRequests] = useState<FriendRequestEntry[]>([]);
+  const [outgoingFriendRequests, setOutgoingFriendRequests] = useState<FriendRequestEntry[]>([]);
+  const [publicPlayers, setPublicPlayers] = useState<PublicPlayerEntry[]>([]);
+  const [onlineProfile, setOnlineProfile] = useState<OnlineUserProfile | null>(null);
+  const friendsRef = useRef<FriendEntry[]>([]);
+  friendsRef.current = friends;
+  const [onlineAuthResolved, setOnlineAuthResolved] = useState<boolean>(false);
+  const [accountModalOpen, setAccountModalOpen] = useState<boolean>(false);
+  const [welcomeModalOpen, setWelcomeModalOpen] = useState<boolean>(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('autostart') === '1') return false;
+    const rawRoom = params.get('room');
+    if (rawRoom && normalizeRoomCode(rawRoom).length === 6) return false;
+    return !loadWelcomeSeen();
+  });
+  const [welcomeOpenWithDonate, setWelcomeOpenWithDonate] = useState<boolean>(false);
+  const handleCloseWelcome = useCallback(() => {
+    saveWelcomeSeen(true);
+    setWelcomeModalOpen(false);
+    setWelcomeOpenWithDonate(false);
+  }, []);
+  const handleOpenDonateModal = useCallback(() => {
+    setPlayMenuOpen(false);
+    setWelcomeOpenWithDonate(true);
+    setWelcomeModalOpen(true);
+  }, []);
+  const [pendingRoomCode, setPendingRoomCode] = useState<string | null>(() => {
+    const params = new URLSearchParams(window.location.search);
+    const raw = params.get('room');
+    if (!raw) return null;
+    const clean = normalizeRoomCode(raw);
+    return clean.length === 6 ? clean : null;
+  });
+  const [onlineMode, setOnlineMode] = useState<OnlineModeId>('normal');
+  const [onlineTimeControl, setOnlineTimeControl] = useState<OnlineTimeControl>(300);
+  const [queueCounts, setQueueCounts] = useState<QueueCounts>({
+    normal: 0,
+    buffed: 0,
+    requiem: 0,
+    anime_chaos: 0,
+  });
+  const [isSearchingOnline, setIsSearchingOnline] = useState<boolean>(false);
+  const [searchSecondsLeft, setSearchSecondsLeft] = useState<number>(25);
+  const [aiFallbackEnabled, setAiFallbackEnabled] = useState<boolean>(true);
+  const [hostedRoom, setHostedRoom] = useState<{
+    roomCode: string;
+    inviteUrl: string;
+    doc: PrivateRoomDoc | null;
+  } | null>(null);
+  const [hostColorChoice, setHostColorChoice] = useState<Color | 'random'>('random');
+  const [roomBrush, setRoomBrush] = useState<EditorBrush>({
+    kind: 'piece',
+    color: 'w',
+    type: 'q',
+    tier: 'requiem',
+  });
+  const [onlineMatchId, setOnlineMatchId] = useState<string | null>(null);
+  const [onlineMatch, setOnlineMatch] = useState<OnlineMatchDoc | null>(null);
+  const [onlineClockPaused, setOnlineClockPaused] = useState<boolean>(false);
+  const [onlineLobbyError, setOnlineLobbyError] = useState<string | null>(null);
+  const [matchChatMessages, setMatchChatMessages] = useState<ChatMessageEntry[]>([]);
+  const [roomChatMessages, setRoomChatMessages] = useState<ChatMessageEntry[]>([]);
+
+  const lastSyncedVersionRef = useRef<number>(-1);
+  const activeOnlineMatchIdRef = useRef<string | null>(null);
+  const autoOrientedMatchKeyRef = useRef<string | null>(null);
+  const prevEditorActiveRef = useRef<boolean>(false);
+  const prevBotTabActiveRef = useRef<boolean>(false);
+  const timeoutClaimedForMatchRef = useRef<string | null>(null);
+  const onlineProfileRef = useRef<OnlineUserProfile | null>(null);
+  onlineProfileRef.current = onlineProfile;
+  const onlineMatchRef = useRef<OnlineMatchDoc | null>(null);
+  onlineMatchRef.current = onlineMatch;
+  const hostedRoomRef = useRef(hostedRoom);
+  hostedRoomRef.current = hostedRoom;
+  const gameStateRef = useRef<GameState>(gameState);
+  gameStateRef.current = gameState;
+  const commitMoveRef = useRef<
+    (
+      move: ChessMove,
+      fromAI?: boolean,
+      options?: { skipOnlineSync?: boolean; authoritativeState?: GameState }
+    ) => void
+  >(() => {});
+
+  const myOnlineColor: Color | null = useMemo(() => {
+    if (!onlineMatch || !onlineProfile) return null;
+    if (onlineMatch.whiteUid === onlineProfile.uid) return 'w';
+    if (onlineMatch.blackUid === onlineProfile.uid) return 'b';
+    return null;
+  }, [onlineMatch, onlineProfile]);
+
+  const isOnlineMatch = Boolean(onlineMatch && myOnlineColor);
+
+  const friendUidSet = useMemo(
+    () => new Set(friends.map((f) => f.friendUid)),
+    [friends]
+  );
+
+  const outgoingRequestUidSet = useMemo(
+    () => new Set(outgoingFriendRequests.map((r) => r.toUid)),
+    [outgoingFriendRequests]
+  );
+
+  const isPrivateRoomStaging = Boolean(
+    hostedRoom?.doc &&
+      (hostedRoom.doc.status === 'open' || hostedRoom.doc.status === 'ready') &&
+      !isOnlineMatch &&
+      !coachReviewActive
+  );
+
+  const isPrivateRoomHostCustomizing = Boolean(
+    isPrivateRoomStaging &&
+      hostedRoom?.doc?.status === 'ready' &&
+      onlineProfile &&
+      hostedRoom.doc.hostUid === onlineProfile.uid
+  );
+
+  const roomCustomState = useMemo(() => {
+    if (!hostedRoom?.doc || !isPrivateRoomStaging) return null;
+    return buildCustomOnlineState(
+      hostedRoom.doc.customPieces ?? [],
+      hostedRoom.doc.customTurn ?? 'w'
+    );
+  }, [hostedRoom?.doc, isPrivateRoomStaging]);
+
+  const isEditorActive =
+    activeTab === 'new_game' &&
+    newGameSubTab === 'editor' &&
+    !coachReviewActive &&
+    !isOnlineMatch &&
+    !isPrivateRoomStaging;
+
+  // Always place the player's side at the bottom of the board when entering or switching online match color
+  useEffect(() => {
+    if (!onlineMatch || !myOnlineColor) {
+      autoOrientedMatchKeyRef.current = null;
+      return;
+    }
+    const orientationKey = `${onlineMatch.id}:${myOnlineColor}`;
+    if (autoOrientedMatchKeyRef.current !== orientationKey) {
+      autoOrientedMatchKeyRef.current = orientationKey;
+      setFlipped(shouldFlipBoardForPlayer(myOnlineColor));
+    }
+  }, [onlineMatch, myOnlineColor]);
+
+  // Orient Private Room staging board so Host selecting Black sees Black at the bottom
+  useEffect(() => {
+    if (!isPrivateRoomStaging || !hostedRoom?.doc) return;
+    const isHost = Boolean(onlineProfile && hostedRoom.doc.hostUid === onlineProfile.uid);
+    setFlipped(shouldFlipStagingBoard({ isHost, hostColorChoice }));
+  }, [
+    isPrivateRoomStaging,
+    hostedRoom?.doc?.roomCode,
+    hostedRoom?.doc?.hostUid,
+    onlineProfile,
+    hostColorChoice,
+  ]);
+
+  // Orient Custom Board Editor to the player's chosen Play As side upon entering Editor
+  useEffect(() => {
+    if (isEditorActive && !prevEditorActiveRef.current) {
+      setFlipped(shouldFlipBoardForPlayer(settings.playerColor));
+    }
+    prevEditorActiveRef.current = isEditorActive;
+  }, [isEditorActive, settings.playerColor]);
+
+  const isBotTabActive =
+    activeTab === 'new_game' &&
+    newGameSubTab === 'bot' &&
+    !coachReviewActive &&
+    !isOnlineMatch &&
+    !isPrivateRoomStaging;
+
+  // Sync move-0 offline board & orientation when switching into Bot Play
+  useEffect(() => {
+    if (isBotTabActive && !prevBotTabActiveRef.current && history.length === 0) {
+      setActiveMatchConfig((prev) =>
+        prev.playerColor === settings.playerColor
+          ? prev
+          : { ...prev, playerColor: settings.playerColor }
+      );
+      setFlipped(shouldFlipBoardForPlayer(settings.playerColor));
+    }
+    prevBotTabActiveRef.current = isBotTabActive;
+  }, [isBotTabActive, history.length, settings.playerColor]);
 
   // Subscribe to Stockfish 19 worker readiness
   useEffect(() => {
     return engine.onHealthChange((h) => setEngineHealth(h));
   }, [engine]);
 
+  // Auto-persist Custom Board Editor working draft so switching tabs or refreshing never loses edits
+  useEffect(() => {
+    saveEditorDraft({
+      turn: editorTurn,
+      pieces: editorState.pieces.map((p) => ({
+        color: p.color,
+        type: p.type,
+        tier: p.tier,
+        heroId: p.heroId,
+        row: p.row,
+        col: p.col,
+      })),
+    });
+  }, [editorState, editorTurn]);
+
+  // Firebase startup connection check + returning player profile lookup
+  useEffect(() => {
+    testFirestoreConnection();
+    const unsub = onAuthStateChanged(auth, async (user) => {
+      if (user && !user.isAnonymous) {
+        setSignedInUid(user.uid);
+        try {
+          const prof = await fetchUserProfile(user.uid);
+          if (prof) {
+            const localAvatar = loadPlayerAvatar();
+            if (prof.avatarUrl) {
+              setPlayerAvatar(prof.avatarUrl);
+              savePlayerAvatar(prof.avatarUrl);
+              setOnlineProfile(prof);
+            } else if (localAvatar) {
+              updateUserAvatar(prof.uid, localAvatar).catch(() => {});
+              setOnlineProfile({ ...prof, avatarUrl: localAvatar });
+            } else {
+              setOnlineProfile(prof);
+            }
+            const savedMatch = sessionStorage.getItem(ONLINE_MATCH_STORAGE_KEY);
+            if (savedMatch && !activeOnlineMatchIdRef.current) {
+              setOnlineMatchId(savedMatch);
+            }
+          } else {
+            setOnlineProfile(null);
+          }
+        } catch {
+          setOnlineProfile(null);
+        }
+      } else {
+        if (user?.isAnonymous) {
+          signOutOnlineAccount().catch(() => {});
+        }
+        setSignedInUid(null);
+        setGlobalOnlineCount(null);
+        setOnlineProfile(null);
+      }
+      setOnlineAuthResolved(true);
+    });
+    return () => unsub();
+  }, []);
+
+  // Broadcast live presence heartbeat & subscribe to global online players count & active UIDs
+  useEffect(() => {
+    if (!signedInUid) {
+      setOnlineUids(new Set());
+      return;
+    }
+    const stopHeartbeat = startPresenceHeartbeat(signedInUid, onlineProfile?.displayName);
+    const unsubPresence = subscribeGlobalOnlinePresence(
+      signedInUid,
+      ({ count, onlineUids: nextSet }) => {
+        setGlobalOnlineCount(count);
+        setOnlineUids(nextSet);
+      },
+      () => {
+        // Ignore transient offline/permission warnings
+      }
+    );
+    return () => {
+      unsubPresence();
+      stopHeartbeat();
+    };
+  }, [signedInUid, onlineProfile?.displayName]);
+
+  // Publish public player directory profile & sync aggregate stats when signed in
+  useEffect(() => {
+    if (!onlineProfile) return;
+    const summary = computePlayerStats(pastMatches);
+    syncPublicPlayerProfile(
+      { ...onlineProfile, avatarUrl: playerAvatar },
+      {
+        gamesPlayed: summary.totalGames,
+        wins: summary.wins,
+        losses: summary.losses,
+        draws: summary.draws,
+      }
+    ).catch(() => {
+      // Ignore transient network errors
+    });
+  }, [onlineProfile, playerAvatar, pastMatches]);
+
+  // Keep Friends & Friend Requests synced whenever signed in (auto-adds mutual accepted outgoing requests)
+  useEffect(() => {
+    if (!onlineProfile) {
+      setFriends([]);
+      setIncomingFriendRequests([]);
+      setOutgoingFriendRequests([]);
+      return;
+    }
+    const unsubFriends = subscribeFriends(onlineProfile.uid, setFriends, () => {});
+    const unsubRequests = subscribeFriendRequests(
+      onlineProfile.uid,
+      ({ incoming, outgoing, acceptedOutgoing }) => {
+        setIncomingFriendRequests(incoming);
+        setOutgoingFriendRequests(outgoing);
+        for (const req of acceptedOutgoing) {
+          if (!friendsRef.current.some((f) => f.friendUid === req.toUid)) {
+            addFriendByProfile(onlineProfile.uid, {
+              uid: req.toUid,
+              displayName: req.toDisplayName,
+              normalizedName: req.toNormalizedName,
+            }).catch(() => {});
+          }
+        }
+      },
+      () => {}
+    );
+    return () => {
+      unsubFriends();
+      unsubRequests();
+    };
+  }, [onlineProfile]);
+
+  // Subscribe to All Players directory when viewing Players tab
+  useEffect(() => {
+    if (!onlineProfile || activeTab !== 'players') {
+      return;
+    }
+    return subscribePublicPlayers(setPublicPlayers, () => {});
+  }, [onlineProfile, activeTab]);
+
+  // Automatically record every finished offline or online match into Match History & Statistics
+  useEffect(() => {
+    if (gameState.status === 'playing' || isEditorActive) return;
+    const recordId = onlineMatch ? `online_${onlineMatch.id}` : matchSessionIdRef.current;
+    if (recordedMatchIdsRef.current.has(recordId)) return;
+    recordedMatchIdsRef.current.add(recordId);
+
+    const myColor: Color =
+      isOnlineMatch && myOnlineColor ? myOnlineColor : activeMatchConfig.playerColor;
+    const result: MatchResult =
+      gameState.winner === 'draw' || !gameState.winner
+        ? 'draw'
+        : gameState.winner === myColor
+        ? 'win'
+        : 'loss';
+    const opponentColor: Color = myColor === 'w' ? 'b' : 'w';
+    const opponentName = onlineMatch
+      ? onlineMatch.players[opponentColor].displayName
+      : activeMatchConfig.vsHuman
+      ? 'Local 2P Opponent'
+      : isStrictlyOrthodoxPosition(gameState)
+      ? 'Stockfish 19'
+      : 'Stockfish 19 Hybrid';
+    const modeLabel = onlineMatch
+      ? `Online · ${ONLINE_MODE_BY_ID[onlineMatch.mode].name}`
+      : MODE_LABELS[activeMatchConfig.mode];
+    const category = classifyMatchCategory(
+      onlineMatch ? onlineMatch.mode : activeMatchConfig.mode,
+      Boolean(onlineMatch)
+    );
+
+    const newRecord: MatchRecord = {
+      id: recordId,
+      playedAt: Date.now(),
+      modeLabel,
+      category,
+      opponentName,
+      opponentElo: !onlineMatch && !activeMatchConfig.vsHuman ? settings.elo : undefined,
+      playerColor: myColor,
+      result,
+      outcome: gameState.status,
+      movesCount: getMatchMoveCount(history),
+      isOnline: Boolean(onlineMatch),
+      timeControlSeconds: onlineMatch
+        ? onlineMatch.timeControlSeconds
+        : activeMatchConfig.timeControlSeconds,
+    };
+
+    setPastMatches((prev) => appendMatchRecord(prev, newRecord));
+  }, [
+    gameState,
+    isEditorActive,
+    onlineMatch,
+    isOnlineMatch,
+    myOnlineColor,
+    activeMatchConfig,
+    settings.elo,
+    history,
+  ]);
+
+  // Subscribe to live waiting player counts across all 4 online modes
+  useEffect(() => {
+    if (
+      !onlineProfile ||
+      (!(activeTab === 'new_game' && newGameSubTab === 'online') && !isSearchingOnline)
+    ) {
+      return;
+    }
+    return subscribeQueueCounts(
+      (counts) => setQueueCounts(counts),
+      () => {
+        // Ignore transient permission/offline listener warnings
+      }
+    );
+  }, [onlineProfile, activeTab, newGameSubTab, isSearchingOnline]);
+
+  // Subscribe to Coach Web Speech voices & speaking status; stop cleanly on unmount
+  useEffect(() => {
+    const unsubVoices = coachVoice.onVoicesChange(() => {
+      setAvailableVoices(coachVoice.getEnglishVoices());
+    });
+    const unsubSpeaking = coachVoice.onSpeakingChange((speaking) => {
+      setCoachSpeaking(speaking);
+    });
+    return () => {
+      unsubVoices();
+      unsubSpeaking();
+      coachVoice.stop();
+    };
+  }, []);
+
   // Sync body state attribute for accessibility & testability
   useEffect(() => {
     document.body.dataset.state = gameState.status === 'playing' ? 'playing' : 'gameover';
   }, [gameState.status]);
 
-  // Display state: editor canvas when Editor tab active, historical snapshot when scrubbing, otherwise live gameState
+  // Display state: private room staging -> editor canvas -> Coach Show Best preview -> Retry board -> historical ply -> live gameState
   const displayedState: GameState = useMemo(() => {
+    if (isPrivateRoomStaging && roomCustomState) return roomCustomState;
     if (isEditorActive) return editorState;
+    if (coachReviewActive && previewBestState) return previewBestState.state;
+    if (coachReviewActive && retryBoardState) return retryBoardState;
     if (viewPly !== null) {
       if (viewPly === 0 && history.length > 0) {
         return history[0].stateBefore;
@@ -192,22 +843,215 @@ export default function App() {
       if (snap) return snap.stateAfter;
     }
     return gameState;
-  }, [isEditorActive, editorState, viewPly, history, gameState]);
+  }, [
+    isPrivateRoomStaging,
+    roomCustomState,
+    isEditorActive,
+    editorState,
+    coachReviewActive,
+    previewBestState,
+    retryBoardState,
+    viewPly,
+    history,
+    gameState,
+  ]);
 
-  const isViewingLive = !isEditorActive && viewPly === null;
+  const isViewingLive =
+    !isEditorActive && !isPrivateRoomStaging && !coachReviewActive && viewPly === null;
+  const isRetryInputActive =
+    coachReviewActive && retryState.status === 'awaiting' && Boolean(retryBoardState);
+
+  // Loop Malevolent Shrine slicing SFX starting 2.3 seconds before the 5.4s activation SFX ends (at 3.1s)
+  // with a smooth audio fade-in for as long as the domain remains in effect.
+  const hasActiveMalevolentShrine =
+    isViewingLive &&
+    gameState.status === 'playing' &&
+    (gameState.activeZones.some((z) => z.type === 'malevolent_shrine') ||
+      vfxList.some((v) => v.kind === 'malevolent_shrine_slash'));
+
+  useEffect(() => {
+    soundEngine.setMalevolentShrineLoopActive(
+      hasActiveMalevolentShrine && !msLoopPreEndPending
+    );
+  }, [hasActiveMalevolentShrine, msLoopPreEndPending]);
+
+  useEffect(() => {
+    return () => {
+      soundEngine.setMalevolentShrineLoopActive(false);
+    };
+  }, []);
 
   const isPureStockfish = useMemo(
     () => isStrictlyOrthodoxPosition(gameState),
     [gameState]
   );
 
+  // True whenever any ability/skill animation is currently playing — locks both player & AI moves
+  const isAbilityAnimating = useMemo(
+    () =>
+      zaWarudoAudioPending ||
+      flingingPieceIds.size > 0 ||
+      vfxList.some(
+        (v) =>
+          v.kind === 'hollow_purple' ||
+          v.kind === 'unlimited_void' ||
+          v.kind === 'cleave' ||
+          v.kind === 'malevolent_shrine' ||
+          v.kind === 'malevolent_shrine_slash' ||
+          v.kind === 'serious_punch' ||
+          v.kind === 'table_flip' ||
+          v.kind === 'za_warudo' ||
+          v.kind === 'road_roller' ||
+          v.kind === 'return_to_zero' ||
+          v.kind === 'shield_bash' ||
+          v.kind === 'warp_strike' ||
+          v.kind === 'shockwave'
+      ),
+    [zaWarudoAudioPending, flingingPieceIds, vfxList]
+  );
+
   // Trigger a temporary VFX overlay
   const spawnVfx = useCallback((vfx: Omit<VfxOverlay, 'id'>, durationMs = 700) => {
     const id = `vfx_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     setVfxList((prev) => [...prev, { ...vfx, id }]);
-    setTimeout(() => {
+    const timerId = window.setTimeout(() => {
+      vfxTimersRef.current = vfxTimersRef.current.filter((t) => t !== timerId);
       setVfxList((prev) => prev.filter((item) => item.id !== id));
     }, durationMs);
+    vfxTimersRef.current.push(timerId);
+  }, []);
+
+  const triggerScreenShake = useCallback(() => {
+    if (shakeTimerRef.current !== null) {
+      window.clearTimeout(shakeTimerRef.current);
+      shakeTimerRef.current = null;
+    }
+    setIsShaking(false);
+    requestAnimationFrame(() => {
+      setIsShaking(true);
+      shakeTimerRef.current = window.setTimeout(() => {
+        setIsShaking(false);
+        shakeTimerRef.current = null;
+      }, 980);
+    });
+  }, []);
+
+  const triggerDioTimeSkip = useCallback((durationMs = 400) => {
+    if (dioTimeSkipTimerRef.current !== null) {
+      window.clearTimeout(dioTimeSkipTimerRef.current);
+      dioTimeSkipTimerRef.current = null;
+    }
+    setDioTimeSkipKey((prev) => (prev ?? 0) + 1);
+    dioTimeSkipTimerRef.current = window.setTimeout(() => {
+      setDioTimeSkipKey(null);
+      dioTimeSkipTimerRef.current = null;
+    }, durationMs);
+  }, []);
+
+  const cancelPendingZaWarudo = useCallback(() => {
+    if (zaWarudoTimerRef.current !== null) {
+      window.clearTimeout(zaWarudoTimerRef.current);
+      zaWarudoTimerRef.current = null;
+    }
+    if (seriousPunchTimerRef.current !== null) {
+      window.clearTimeout(seriousPunchTimerRef.current);
+      seriousPunchTimerRef.current = null;
+    }
+    if (tableFlipCrackTimerRef.current !== null) {
+      window.clearTimeout(tableFlipCrackTimerRef.current);
+      tableFlipCrackTimerRef.current = null;
+    }
+    if (tableFlipLaunchTimerRef.current !== null) {
+      window.clearTimeout(tableFlipLaunchTimerRef.current);
+      tableFlipLaunchTimerRef.current = null;
+    }
+    if (tableFlipLandTimerRef.current !== null) {
+      window.clearTimeout(tableFlipLandTimerRef.current);
+      tableFlipLandTimerRef.current = null;
+    }
+    if (roadRollerTimerRef.current !== null) {
+      window.clearTimeout(roadRollerTimerRef.current);
+      roadRollerTimerRef.current = null;
+    }
+    if (unlimitedVoidTimerRef.current !== null) {
+      window.clearTimeout(unlimitedVoidTimerRef.current);
+      unlimitedVoidTimerRef.current = null;
+    }
+    if (cleaveTimerRef.current !== null) {
+      window.clearTimeout(cleaveTimerRef.current);
+      cleaveTimerRef.current = null;
+    }
+    if (malevolentShrineTimerRef.current !== null) {
+      window.clearTimeout(malevolentShrineTimerRef.current);
+      malevolentShrineTimerRef.current = null;
+    }
+    if (malevolentShrineBellTimerRef.current !== null) {
+      window.clearTimeout(malevolentShrineBellTimerRef.current);
+      malevolentShrineBellTimerRef.current = null;
+    }
+    if (malevolentShrineLoopTimerRef.current !== null) {
+      window.clearTimeout(malevolentShrineLoopTimerRef.current);
+      malevolentShrineLoopTimerRef.current = null;
+    }
+    for (const timerId of vfxTimersRef.current) {
+      window.clearTimeout(timerId);
+    }
+    vfxTimersRef.current = [];
+    setVfxList([]);
+    setDyingPieces([]);
+    setPiecePositionOverrides({});
+    setTremblingPieceIds(new Set());
+    setFlingingPieceIds(new Set());
+    setZaWarudoAudioPending(false);
+    setMsLoopPreEndPending(false);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (zaWarudoTimerRef.current !== null) {
+        window.clearTimeout(zaWarudoTimerRef.current);
+      }
+      if (seriousPunchTimerRef.current !== null) {
+        window.clearTimeout(seriousPunchTimerRef.current);
+      }
+      if (tableFlipCrackTimerRef.current !== null) {
+        window.clearTimeout(tableFlipCrackTimerRef.current);
+      }
+      if (tableFlipLaunchTimerRef.current !== null) {
+        window.clearTimeout(tableFlipLaunchTimerRef.current);
+      }
+      if (tableFlipLandTimerRef.current !== null) {
+        window.clearTimeout(tableFlipLandTimerRef.current);
+      }
+      if (roadRollerTimerRef.current !== null) {
+        window.clearTimeout(roadRollerTimerRef.current);
+      }
+      if (unlimitedVoidTimerRef.current !== null) {
+        window.clearTimeout(unlimitedVoidTimerRef.current);
+      }
+      if (cleaveTimerRef.current !== null) {
+        window.clearTimeout(cleaveTimerRef.current);
+      }
+      if (malevolentShrineTimerRef.current !== null) {
+        window.clearTimeout(malevolentShrineTimerRef.current);
+      }
+      if (malevolentShrineBellTimerRef.current !== null) {
+        window.clearTimeout(malevolentShrineBellTimerRef.current);
+      }
+      if (malevolentShrineLoopTimerRef.current !== null) {
+        window.clearTimeout(malevolentShrineLoopTimerRef.current);
+      }
+      if (shakeTimerRef.current !== null) {
+        window.clearTimeout(shakeTimerRef.current);
+      }
+      if (dioTimeSkipTimerRef.current !== null) {
+        window.clearTimeout(dioTimeSkipTimerRef.current);
+      }
+      for (const timerId of vfxTimersRef.current) {
+        window.clearTimeout(timerId);
+      }
+      vfxTimersRef.current = [];
+    };
   }, []);
 
   const flashNotice = useCallback((msg: string) => {
@@ -217,11 +1061,12 @@ export default function App() {
     }, 2600);
   }, []);
 
-  // Evaluate live position whenever gameState changes
+  // Evaluate live position whenever gameState (or Private Room custom board) changes
+  const evalTargetState = isPrivateRoomStaging && roomCustomState ? roomCustomState : gameState;
   useEffect(() => {
     let cancelled = false;
     const runEval = async () => {
-      const score = await engine.evaluatePosition(gameState, 9);
+      const score = await engine.evaluatePosition(evalTargetState, 9);
       if (!cancelled) {
         setEvalScore(score);
       }
@@ -230,15 +1075,19 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [engine, gameState]);
+  }, [engine, evalTargetState]);
 
-  // Chess clock countdown timer (runs only during active play once first move is made)
+  // Offline chess clock countdown timer (runs only during active offline play once first move is made)
   useEffect(() => {
     if (
+      isOnlineMatch ||
       gameState.status !== 'playing' ||
-      settings.timeControlSeconds === 0 ||
+      activeMatchConfig.timeControlSeconds === 0 ||
       history.length === 0 ||
-      isEditorActive
+      isEditorActive ||
+      isPrivateRoomStaging ||
+      coachReviewActive ||
+      isAbilityAnimating
     ) {
       return;
     }
@@ -254,7 +1103,7 @@ export default function App() {
                 : cur
             );
             setGameOverModalOpen(true);
-            soundEngine.playGameEnd(settings.playerColor === 'b');
+            soundEngine.playGameEnd(activeMatchConfig.playerColor === 'b');
             return 0;
           }
           return prev - 1;
@@ -269,7 +1118,7 @@ export default function App() {
                 : cur
             );
             setGameOverModalOpen(true);
-            soundEngine.playGameEnd(settings.playerColor === 'w');
+            soundEngine.playGameEnd(activeMatchConfig.playerColor === 'w');
             return 0;
           }
           return prev - 1;
@@ -278,25 +1127,150 @@ export default function App() {
     }, 1000);
 
     return () => clearInterval(interval);
-  }, [gameState.status, gameState.turn, settings.timeControlSeconds, settings.playerColor, history.length, isEditorActive]);
+  }, [
+    isOnlineMatch,
+    gameState.status,
+    gameState.turn,
+    activeMatchConfig.timeControlSeconds,
+    activeMatchConfig.playerColor,
+    history.length,
+    isEditorActive,
+    isPrivateRoomStaging,
+    coachReviewActive,
+    isAbilityAnimating,
+  ]);
 
-  // Commit any move (player or AI) with smooth piece glide + delayed capture fade + audio + VFX
+  // Authoritative Online Clock sync (pauses automatically during Domain/ability cutscenes via clockPausedUntil)
+  useEffect(() => {
+    if (!onlineMatch || !myOnlineColor) {
+      setOnlineClockPaused(false);
+      return;
+    }
+    if (onlineMatch.timeControlSeconds === 0) {
+      setWhiteTime(null);
+      setBlackTime(null);
+      setOnlineClockPaused(false);
+      return;
+    }
+
+    const tick = () => {
+      const { whiteMs, blackMs, isPaused } = getLiveClockRemainingMs(
+        onlineMatch.clocks,
+        onlineMatch.activeTurn,
+        Date.now(),
+        onlineMatch.timeControlSeconds,
+        onlineMatch.status
+      );
+      setWhiteTime(Math.ceil(whiteMs / 1000));
+      setBlackTime(Math.ceil(blackMs / 1000));
+      setOnlineClockPaused(isPaused);
+
+      if (
+        onlineMatch.status === 'playing' &&
+        onlineMatch.stateVersion > 0 &&
+        !isPaused &&
+        onlineProfileRef.current &&
+        timeoutClaimedForMatchRef.current !== onlineMatch.id
+      ) {
+        if (onlineMatch.activeTurn === 'w' && whiteMs <= 0) {
+          timeoutClaimedForMatchRef.current = onlineMatch.id;
+          claimOnlineTimeout(onlineMatch.id, onlineProfileRef.current.uid, 'w').catch(() => {
+            timeoutClaimedForMatchRef.current = null;
+          });
+        } else if (onlineMatch.activeTurn === 'b' && blackMs <= 0) {
+          timeoutClaimedForMatchRef.current = onlineMatch.id;
+          claimOnlineTimeout(onlineMatch.id, onlineProfileRef.current.uid, 'b').catch(() => {
+            timeoutClaimedForMatchRef.current = null;
+          });
+        }
+      }
+    };
+
+    tick();
+    const interval = window.setInterval(tick, 250);
+    return () => window.clearInterval(interval);
+  }, [onlineMatch, myOnlineColor]);
+
+  // Commit any move (player, AI, or synced online opponent) with smooth piece glide + delayed capture fade + audio + VFX
   const commitMove = useCallback(
-    (move: ChessMove, fromAI = false) => {
-      const before = gameState;
-      const result = applyMove(before, move);
+    (
+      move: ChessMove,
+      fromAI = false,
+      options?: { skipOnlineSync?: boolean; authoritativeState?: GameState }
+    ) => {
+      // Clear any leftover delayed Table Flip visual overrides before applying a new move
+      if (tableFlipCrackTimerRef.current !== null) {
+        window.clearTimeout(tableFlipCrackTimerRef.current);
+        tableFlipCrackTimerRef.current = null;
+      }
+      if (tableFlipLaunchTimerRef.current !== null) {
+        window.clearTimeout(tableFlipLaunchTimerRef.current);
+        tableFlipLaunchTimerRef.current = null;
+      }
+      if (tableFlipLandTimerRef.current !== null) {
+        window.clearTimeout(tableFlipLandTimerRef.current);
+        tableFlipLandTimerRef.current = null;
+      }
+      setPiecePositionOverrides({});
+      setTremblingPieceIds(new Set());
+      setFlingingPieceIds(new Set());
 
-      // Keep captured pieces mounted for 230ms so they stay visible while attacker glides into square
-      if (result.capturedPieces.length > 0) {
+      const before = gameStateRef.current;
+      const isOnlineCommit = Boolean(onlineMatchRef.current);
+      const result = applyMove(
+        before,
+        move,
+        isOnlineCommit ? { requireMovedForAnimeSkills: true } : undefined
+      );
+      const finalState = options?.authoritativeState
+        ? cloneState(options.authoritativeState)
+        : result.state;
+
+      const movedPiece = getPieceById(before.pieces, move.pieceId);
+      const isTimeStopped =
+        before.extraTurnsRemaining > 0 && before.timeStopSource !== 'unlimited_void';
+      const animeMovePlan = !move.skillId
+        ? getAnimeMoveVfxPlan(movedPiece?.heroId, result.capturedPieces.length > 0, {
+            isTimeStopped,
+          })
+        : null;
+
+      // Keep captured pieces mounted until impact (delayed for Hollow Purple, Malevolent Shrine, Serious Punch & Road Roller;
+      // Cleave renders its own 3-way sliced enemy piece directly inside CleaveVfx)
+      if (result.capturedPieces.length > 0 && move.skillId !== 'cleave') {
         const now = Date.now();
+        const isHollowPurple = move.skillId === 'hollow_purple';
+        const isMalevolentShrine = move.skillId === 'malevolent_shrine';
+        const isSeriousPunch = move.skillId === 'serious_punch';
+        const isRoadRoller = move.skillId === 'road_roller';
+        const shrineSlashedIdSet = new Set(result.shrineSlashedPieceIds ?? []);
+        const hasTurnShrineSlashes = !isMalevolentShrine && shrineSlashedIdSet.size > 0;
         const dying: DyingPiece[] = result.capturedPieces.map((p) => ({
           piece: p,
           capturedAt: now,
+          delayedVaporize: isHollowPurple,
+          delayedSlash: isMalevolentShrine,
+          delayedTurnSlash: !isMalevolentShrine && shrineSlashedIdSet.has(p.id),
+          delayedPunch: isSeriousPunch,
+          delayedRoadRoller: isRoadRoller,
         }));
         setDyingPieces((prev) => [...prev, ...dying]);
-        setTimeout(() => {
-          setDyingPieces((prev) => prev.filter((d) => d.capturedAt !== now));
-        }, 250);
+        setTimeout(
+          () => {
+            setDyingPieces((prev) => prev.filter((d) => d.capturedAt !== now));
+          },
+          isHollowPurple
+            ? 3130
+            : isMalevolentShrine
+            ? 4000
+            : isSeriousPunch
+            ? 4150
+            : isRoadRoller
+            ? 3550
+            : hasTurnShrineSlashes
+            ? 820
+            : 250
+        );
       }
 
       // Spawn skill VFX & SFX
@@ -315,23 +1289,208 @@ export default function App() {
           shield_bash: 'shield_bash',
           warp_strike: 'warp_strike',
         };
-        spawnVfx(
-          {
-            kind: kindMap[move.skillId],
+        if (move.skillId === 'za_warudo') {
+          // Play Za Warudo SFX immediately, then wait 1.9s before firing screen shake, rainbow wave & greyscale
+          cancelPendingZaWarudo();
+          setZaWarudoAudioPending(true);
+          aiDelayUntilRef.current = performance.now() + 3700;
+          const vfxPayload: Omit<VfxOverlay, 'id'> = {
+            kind: 'za_warudo',
             originRow: move.fromRow,
             originCol: move.fromCol,
             targetRow: move.toRow,
             targetCol: move.toCol,
             direction: move.skillDirection,
             squares: result.vfxSquares,
-          },
-          760
-        );
+          };
+          zaWarudoTimerRef.current = window.setTimeout(() => {
+            zaWarudoTimerRef.current = null;
+            setZaWarudoAudioPending(false);
+            triggerScreenShake();
+            spawnVfx(vfxPayload, 1800);
+          }, 1900);
+        } else {
+          const isUnlimitedVoid = move.skillId === 'unlimited_void';
+          const isMalevolentShrine = move.skillId === 'malevolent_shrine';
+          const isSeriousPunch = move.skillId === 'serious_punch';
+          const isTableFlip = move.skillId === 'serious_table_flip';
+          const isRoadRoller = move.skillId === 'road_roller';
+          const isCleave = move.skillId === 'cleave';
+          const vfxDurationMs =
+            move.skillId === 'hollow_purple'
+              ? 3600
+              : isUnlimitedVoid
+              ? 8080
+              : isMalevolentShrine
+              ? 5400
+              : isTableFlip
+              ? 5850
+              : isSeriousPunch
+              ? 5100
+              : isRoadRoller
+              ? 5040
+              : isCleave
+              ? 2500
+              : 760;
+          if (move.skillId === 'hollow_purple') {
+            aiDelayUntilRef.current = performance.now() + 3550;
+          } else if (isUnlimitedVoid) {
+            aiDelayUntilRef.current = performance.now() + 8080;
+            if (unlimitedVoidTimerRef.current !== null) {
+              window.clearTimeout(unlimitedVoidTimerRef.current);
+            }
+            unlimitedVoidTimerRef.current = window.setTimeout(() => {
+              unlimitedVoidTimerRef.current = null;
+              triggerScreenShake();
+            }, 5850);
+          } else if (isMalevolentShrine) {
+            aiDelayUntilRef.current = performance.now() + 5300;
+            if (malevolentShrineTimerRef.current !== null) {
+              window.clearTimeout(malevolentShrineTimerRef.current);
+            }
+            if (malevolentShrineBellTimerRef.current !== null) {
+              window.clearTimeout(malevolentShrineBellTimerRef.current);
+            }
+            if (malevolentShrineLoopTimerRef.current !== null) {
+              window.clearTimeout(malevolentShrineLoopTimerRef.current);
+            }
+            setMsLoopPreEndPending(true);
+            malevolentShrineTimerRef.current = window.setTimeout(() => {
+              malevolentShrineTimerRef.current = null;
+              triggerScreenShake();
+            }, 2450);
+            malevolentShrineLoopTimerRef.current = window.setTimeout(() => {
+              malevolentShrineLoopTimerRef.current = null;
+              setMsLoopPreEndPending(false);
+            }, 3250);
+            malevolentShrineBellTimerRef.current = window.setTimeout(() => {
+              malevolentShrineBellTimerRef.current = null;
+              triggerScreenShake();
+            }, 3900);
+          } else if (isTableFlip) {
+            aiDelayUntilRef.current = performance.now() + 5750;
+            const pushed = result.pushedPieces ?? [];
+            if (pushed.length > 0) {
+              // Pin affected enemy pieces on their original squares during the hand shove & crack spread
+              const holdMap: Record<string, { row: number; col: number }> = {};
+              pushed.forEach((p) => {
+                holdMap[p.pieceId] = { row: p.fromRow, col: p.fromCol };
+              });
+              setPiecePositionOverrides(holdMap);
+            }
+            // 1.90s: Cracks tear the 3x3 perimeter loose — board shudders & pinned enemies tremble
+            tableFlipCrackTimerRef.current = window.setTimeout(() => {
+              tableFlipCrackTimerRef.current = null;
+              triggerScreenShake();
+              if (pushed.length > 0) {
+                setTremblingPieceIds(new Set(pushed.map((p) => p.pieceId)));
+              }
+            }, 1900);
+            // 2.50s: Ground slab rips skyward — violent shake + fling enemy pieces airborne to landing squares
+            tableFlipLaunchTimerRef.current = window.setTimeout(() => {
+              tableFlipLaunchTimerRef.current = null;
+              triggerScreenShake();
+              setTremblingPieceIds(new Set());
+              setPiecePositionOverrides({});
+              if (pushed.length > 0) {
+                setFlingingPieceIds(new Set(pushed.map((p) => p.pieceId)));
+                tableFlipLandTimerRef.current = window.setTimeout(() => {
+                  tableFlipLandTimerRef.current = null;
+                  setFlingingPieceIds(new Set());
+                }, 680);
+              }
+            }, 2500);
+          } else if (isSeriousPunch) {
+            aiDelayUntilRef.current = performance.now() + 5050;
+            if (seriousPunchTimerRef.current !== null) {
+              window.clearTimeout(seriousPunchTimerRef.current);
+            }
+            seriousPunchTimerRef.current = window.setTimeout(() => {
+              seriousPunchTimerRef.current = null;
+              triggerScreenShake();
+            }, 2720);
+          } else if (isRoadRoller) {
+            aiDelayUntilRef.current = performance.now() + 5040;
+            if (roadRollerTimerRef.current !== null) {
+              window.clearTimeout(roadRollerTimerRef.current);
+            }
+            roadRollerTimerRef.current = window.setTimeout(() => {
+              roadRollerTimerRef.current = null;
+              triggerScreenShake();
+            }, 2740);
+          } else if (isCleave) {
+            aiDelayUntilRef.current = performance.now() + 2450;
+            if (cleaveTimerRef.current !== null) {
+              window.clearTimeout(cleaveTimerRef.current);
+            }
+            cleaveTimerRef.current = window.setTimeout(() => {
+              cleaveTimerRef.current = null;
+              triggerScreenShake();
+            }, 900);
+          }
+          const vfxSquares =
+            move.skillId === 'unlimited_void'
+              ? result.state.pieces
+                  .filter((p) => (p.stunnedTurns ?? 0) > 0)
+                  .map((p) => ({ row: p.row, col: p.col }))
+              : result.vfxSquares;
+          spawnVfx(
+            {
+              kind: kindMap[move.skillId],
+              originRow: move.fromRow,
+              originCol: move.fromCol,
+              targetRow: move.toRow,
+              targetCol: move.toCol,
+              direction: move.skillDirection,
+              squares: vfxSquares,
+              pieceId: movedPiece?.id,
+              pieceColor: movedPiece?.color,
+              targetPiece: isCleave ? result.capturedPieces[0] : undefined,
+            },
+            vfxDurationMs
+          );
+        }
       } else {
-        // Play arrival sound synchronized cleanly with the 240ms piece glide
+        // Play arrival sound synchronized cleanly with piece movement (instant for DIO Time Skip)
         const playArrivalAudio = () => {
+          if (animeMovePlan) {
+            switch (animeMovePlan.audioKind) {
+              case 'saitama_normal_punch':
+                soundEngine.playSaitamaNormalPunch();
+                break;
+              case 'saitama_dash':
+                soundEngine.playSaitamaDash();
+                break;
+              case 'gojo_capture':
+                soundEngine.playGojoCapture();
+                break;
+              case 'gojo_move':
+                soundEngine.playGojoMove();
+                break;
+              case 'sukuna_capture':
+                soundEngine.playSukunaCapture();
+                break;
+              case 'sukuna_move':
+                soundEngine.playSukunaMove();
+                break;
+              case 'dio_capture':
+                soundEngine.playDioCapture();
+                break;
+              case 'dio_timeskip':
+                soundEngine.playDioTimeSkip();
+                break;
+            }
+            if (result.state.status !== 'playing') {
+              setTimeout(
+                () => soundEngine.playGameEnd(result.state.winner === activeMatchConfig.playerColor),
+                240
+              );
+            }
+            return;
+          }
+
           if (result.state.status !== 'playing') {
-            soundEngine.playGameEnd(result.state.winner === settings.playerColor);
+            soundEngine.playGameEnd(result.state.winner === activeMatchConfig.playerColor);
           } else if (result.state.inCheck) {
             soundEngine.playCheck();
           } else if (move.promotion) {
@@ -345,10 +1504,32 @@ export default function App() {
           }
         };
 
-        if (fromAI) {
+        if (fromAI && !animeMovePlan?.instantTeleport) {
           setTimeout(playArrivalAudio, 180);
         } else {
           playArrivalAudio();
+        }
+
+        // Anime Hero regular movement & capture board VFX (+ DIO full-screen Time Skip)
+        if (animeMovePlan) {
+          if (animeMovePlan.vfxKind) {
+            spawnVfx(
+              {
+                kind: animeMovePlan.vfxKind,
+                originRow: move.fromRow,
+                originCol: move.fromCol,
+                targetRow: move.toRow,
+                targetCol: move.toCol,
+              },
+              animeMovePlan.durationMs
+            );
+          }
+          if (animeMovePlan.dioTimeSkipScreen) {
+            triggerDioTimeSkip(animeMovePlan.dioTimeSkipDurationMs);
+          }
+          if (animeMovePlan.screenShake) {
+            triggerScreenShake();
+          }
         }
 
         // Requiem Knight Dimensional Shockwave visual feedback
@@ -365,6 +1546,45 @@ export default function App() {
         }
       }
 
+      // Turn 2 & Turn 3 Malevolent Shrine Slicing Animation:
+      // Unleash sweeping crimson crescent slashes across the 5x5 shrine + razor X-slashes on any
+      // pieces eliminated by the domain on Turn 2 and Turn 3 (including the final 3rd move when the shrine expires).
+      if (move.skillId !== 'malevolent_shrine') {
+        const activeShrineZones = [
+          ...result.state.activeZones.filter((z) => z.type === 'malevolent_shrine'),
+          ...before.activeZones
+            .filter(
+              (bz) =>
+                bz.type === 'malevolent_shrine' &&
+                !result.state.activeZones.some((az) => az.id === bz.id) &&
+                Boolean(getPieceById(result.state.pieces, bz.sourcePieceId))
+            )
+            .map((bz) => {
+              const ownerSukuna = getPieceById(result.state.pieces, bz.sourcePieceId);
+              return ownerSukuna
+                ? { ...bz, centerRow: ownerSukuna.row, centerCol: ownerSukuna.col }
+                : bz;
+            }),
+        ];
+        if (activeShrineZones.length > 0) {
+          const slashVictims = result.shrineSlashSquares ?? [];
+          if (slashVictims.length > 0) {
+            triggerScreenShake();
+          }
+          for (const shrine of activeShrineZones) {
+            spawnVfx(
+              {
+                kind: 'malevolent_shrine_slash',
+                originRow: shrine.centerRow,
+                originCol: shrine.centerCol,
+                squares: slashVictims,
+              },
+              900
+            );
+          }
+        }
+      }
+
       const snap: HistorySnapshot = {
         ply: history.length + 1,
         san: result.san,
@@ -372,11 +1592,11 @@ export default function App() {
         mover: before.turn,
         move,
         stateBefore: before,
-        stateAfter: result.state,
+        stateAfter: finalState,
         capturedPieces: result.capturedPieces,
       };
 
-      setGameState(result.state);
+      setGameState(finalState);
       setHistory((prev) => [...prev, snap]);
       setViewPly(null);
       setSelectedPieceId(null);
@@ -384,20 +1604,490 @@ export default function App() {
       setPendingPromotion(null);
       setReviewReport(null);
 
-      if (result.state.status !== 'playing') {
-        setTimeout(() => setGameOverModalOpen(true), 420);
+      // Sync local player's action to Firestore when inside a live online match
+      const activeOnline = onlineMatchRef.current;
+      const activeProfile = onlineProfileRef.current;
+      if (activeOnline && activeProfile && !options?.skipOnlineSync && !fromAI) {
+        const myColor: Color | null =
+          activeOnline.whiteUid === activeProfile.uid
+            ? 'w'
+            : activeOnline.blackUid === activeProfile.uid
+            ? 'b'
+            : null;
+        if (myColor && activeOnline.status === 'playing' && activeOnline.activeTurn === myColor) {
+          const actionType: OnlineActionType = move.isPassTurn
+            ? 'pass'
+            : move.skillId
+            ? 'skill'
+            : 'move';
+          const cutsceneMs = getActionCutsceneMs(actionType, move);
+          const expectedVersion = activeOnline.stateVersion;
+          lastSyncedVersionRef.current = Math.max(
+            lastSyncedVersionRef.current,
+            expectedVersion + 1
+          );
+          commitOnlineActionTransaction({
+            matchId: activeOnline.id,
+            actorUid: activeProfile.uid,
+            actorColor: myColor,
+            expectedVersion,
+            actionType,
+            payload: { move },
+            nextState: finalState,
+            san: result.san,
+            cutsceneMs,
+          }).catch((err) => {
+            console.warn('[Online Sync] Commit failed, resyncing:', err);
+            const latest = onlineMatchRef.current;
+            if (latest) {
+              lastSyncedVersionRef.current = latest.stateVersion;
+              setGameState(cloneState(latest.stateSnapshot));
+            }
+            flashNotice(
+              extractReadableErrorMessage(err, 'Move sync conflict — resynced board.')
+            );
+          });
+        }
+      }
+
+      if (finalState.status !== 'playing') {
+        setTimeout(
+          () => setGameOverModalOpen(true),
+          move.skillId === 'hollow_purple'
+            ? 3650
+            : move.skillId === 'serious_punch' || move.skillId === 'road_roller'
+            ? 5050
+            : 420
+        );
       }
     },
-    [gameState, history.length, settings.playerColor, spawnVfx]
+    [
+      history.length,
+      activeMatchConfig.playerColor,
+      spawnVfx,
+      triggerScreenShake,
+      triggerDioTimeSkip,
+      cancelPendingZaWarudo,
+      flashNotice,
+    ]
   );
 
-  // Trigger AI opponent move with natural 180ms+ pacing beat
+  commitMoveRef.current = commitMove;
+
+  // Enter an online match by matchId
+  const enterOnlineMatch = useCallback(
+    (matchId: string) => {
+      aiTurnTokenRef.current += 1;
+      cancelPendingZaWarudo();
+      coachVoice.stop();
+      setIsSearchingOnline(false);
+      setHostedRoom(null);
+      setHostColorChoice('random');
+      setOnlineLobbyError(null);
+      setGameOverModalOpen(false);
+      setReviewOpen(false);
+      setCoachReviewActive(false);
+      setPreviewBestState(null);
+      setRetryBoardState(null);
+      setRetryState({ status: 'idle' });
+      setReviewReport(null);
+      setSelectedPieceId(null);
+      setActiveSkill(null);
+      setPendingPromotion(null);
+      setViewPly(null);
+      lastSyncedVersionRef.current = -1;
+      autoOrientedMatchKeyRef.current = null;
+      timeoutClaimedForMatchRef.current = null;
+      activeOnlineMatchIdRef.current = matchId;
+      sessionStorage.setItem(ONLINE_MATCH_STORAGE_KEY, matchId);
+      setOnlineMatchId(matchId);
+      setActiveTab('new_game');
+      setNewGameSubTab('online');
+    },
+    [cancelPendingZaWarudo]
+  );
+
+  // Live Firestore subscription for the active online match
+  useEffect(() => {
+    if (!onlineMatchId) {
+      setOnlineMatch(null);
+      activeOnlineMatchIdRef.current = null;
+      return;
+    }
+
+    let initializedForThisMatch = false;
+
+    const unsub = subscribeOnlineMatch(
+      onlineMatchId,
+      (docData) => {
+        if (!docData) {
+          sessionStorage.removeItem(ONLINE_MATCH_STORAGE_KEY);
+          setOnlineMatch(null);
+          setOnlineMatchId(null);
+          return;
+        }
+
+        const profile = onlineProfileRef.current;
+        const myColor: Color | null = profile
+          ? docData.whiteUid === profile.uid
+            ? 'w'
+            : docData.blackUid === profile.uid
+            ? 'b'
+            : null
+          : null;
+
+        const prevDoc = onlineMatchRef.current;
+        setOnlineMatch(docData);
+
+        // First hydration for this match -> auto-flip for Black & load initial snapshot
+        if (!initializedForThisMatch) {
+          initializedForThisMatch = true;
+          lastSyncedVersionRef.current = docData.stateVersion;
+          setGameState(cloneState(docData.stateSnapshot));
+          setHistory([]);
+          setViewPly(null);
+          if (myColor) {
+            autoOrientedMatchKeyRef.current = `${docData.id}:${myColor}`;
+            setFlipped(shouldFlipBoardForPlayer(myColor));
+          }
+          if (docData.status === 'finished') {
+            setGameOverModalOpen(true);
+          } else if (
+            docData.mode === 'anime_chaos' ||
+            docData.stateSnapshot.pieces.some((p) => p.tier === 'anime')
+          ) {
+            flashNotice(
+              'Online Rule: Move each anime piece at least 1x before activating its abilities.'
+            );
+          }
+          return;
+        }
+
+        // Auto-transition into Rematch match once both players accept
+        if (docData.rematchMatchId && docData.rematchMatchId !== onlineMatchId) {
+          enterOnlineMatch(docData.rematchMatchId);
+          return;
+        }
+
+        // Apply remote opponent action when stateVersion advances
+        if (docData.stateVersion > lastSyncedVersionRef.current) {
+          const prevVersion = lastSyncedVersionRef.current;
+          lastSyncedVersionRef.current = docData.stateVersion;
+          const action = docData.lastAction;
+
+          if (action && (!profile || action.actorUid !== profile.uid)) {
+            if (action.type === 'rewind') {
+              const rewindSteps =
+                typeof action.payload?.rewindSteps === 'number'
+                  ? action.payload.rewindSteps
+                  : 2;
+              soundEngine.playSkill('return_to_zero');
+              const reqKing = docData.stateSnapshot.pieces.find(
+                (p) => p.type === 'k' && p.tier === 'requiem'
+              );
+              spawnVfx(
+                {
+                  kind: 'return_to_zero',
+                  originRow: reqKing?.row ?? 4,
+                  originCol: reqKing?.col ?? 4,
+                },
+                750
+              );
+              setGameState(cloneState(docData.stateSnapshot));
+              setHistory((prev) => prev.slice(0, Math.max(0, prev.length - rewindSteps)));
+              setSelectedPieceId(null);
+              setActiveSkill(null);
+              flashNotice('Opponent activated Return to Zero! Turn rewound.');
+            } else if (
+              docData.stateVersion === prevVersion + 1 &&
+              (action.type === 'move' || action.type === 'skill' || action.type === 'pass') &&
+              action.payload &&
+              action.payload.move
+            ) {
+              commitMoveRef.current(action.payload.move as ChessMove, true, {
+                skipOnlineSync: true,
+                authoritativeState: docData.stateSnapshot,
+              });
+            } else {
+              // Version gap / reconnect fallback -> hydrate cleanly from authoritative snapshot
+              setGameState(cloneState(docData.stateSnapshot));
+            }
+          }
+        }
+
+        // Handle non-move terminal outcomes (resign, draw agreement, timeout)
+        if (prevDoc?.status === 'playing' && docData.status === 'finished') {
+          setGameState((cur) => ({
+            ...cur,
+            status: docData.outcome,
+            winner: docData.winner,
+          }));
+          if (
+            docData.outcome === 'resigned' ||
+            docData.outcome === 'draw_agreement' ||
+            docData.outcome === 'timeout'
+          ) {
+            soundEngine.playGameEnd(myColor !== null && docData.winner === myColor);
+            setGameOverModalOpen(true);
+          }
+        }
+      },
+      (err) => {
+        console.warn('[Online Match Listener Error]', err);
+        setOnlineLobbyError('Lost connection to online match.');
+      }
+    );
+
+    return () => unsub();
+  }, [onlineMatchId, enterOnlineMatch, spawnVfx, flashNotice]);
+
+  // Listen to own Quick Match queue ticket for match pairing
+  useEffect(() => {
+    if (!isSearchingOnline || !onlineProfile) return;
+    return subscribeMyQueueTicket(
+      onlineProfile.uid,
+      (matchId) => {
+        enterOnlineMatch(matchId);
+      },
+      (err) => {
+        setIsSearchingOnline(false);
+        setOnlineLobbyError(
+          extractReadableErrorMessage(err, 'Quick Match queue listener failed.')
+        );
+      }
+    );
+  }, [isSearchingOnline, onlineProfile, enterOnlineMatch]);
+
+  // Launch an AI fallback match using the chosen online mode when 25s search timer expires
+  const launchOnlineAiFallback = useCallback(() => {
+    const profile = onlineProfileRef.current;
+    if (profile) {
+      leaveQuickMatchQueue(profile.uid).catch(() => {});
+    }
+    setIsSearchingOnline(false);
+    aiTurnTokenRef.current += 1;
+    cancelPendingZaWarudo();
+    coachVoice.stop();
+
+    const seed = generateMatchSeed();
+    const fresh = createOnlineModeState(onlineMode, seed);
+    const mappedMode: GameModeId =
+      onlineMode === 'normal'
+        ? 'classic'
+        : onlineMode === 'buffed'
+        ? 'buffed_opponent'
+        : onlineMode === 'requiem'
+        ? 'requiem_chaos'
+        : 'anime_squad';
+
+    setSettings((prev) => ({
+      ...prev,
+      mode: mappedMode,
+      vsHuman: false,
+      playerColor: 'w',
+      timeControlSeconds: onlineTimeControl,
+    }));
+    setActiveMatchConfig({
+      mode: mappedMode,
+      vsHuman: false,
+      playerColor: 'w',
+      timeControlSeconds: onlineTimeControl,
+    });
+    setGameState(fresh);
+    setHistory([]);
+    setViewPly(null);
+    setSelectedPieceId(null);
+    setActiveSkill(null);
+    setPendingPromotion(null);
+    setDyingPieces([]);
+    setGameOverModalOpen(false);
+    setReviewOpen(false);
+    setCoachReviewActive(false);
+    setReviewReport(null);
+    setFlipped(false);
+    matchSessionIdRef.current = `match_${Date.now()}`;
+    setWhiteTime(onlineTimeControl > 0 ? onlineTimeControl : null);
+    setBlackTime(onlineTimeControl > 0 ? onlineTimeControl : null);
+    setActiveTab('history');
+    setHistorySubTab('live');
+    flashNotice(
+      `No online player found in 25s — matched with AI (${ONLINE_MODE_BY_ID[onlineMode].name})!`
+    );
+  }, [onlineMode, onlineTimeControl, cancelPendingZaWarudo, flashNotice]);
+
+  // 25s Quick Match countdown & optional AI fallback
+  useEffect(() => {
+    if (!isSearchingOnline) return;
+    setSearchSecondsLeft(25);
+    const interval = window.setInterval(() => {
+      setSearchSecondsLeft((prev) => {
+        if (prev <= 1) {
+          if (aiFallbackEnabled) {
+            window.clearInterval(interval);
+            window.setTimeout(() => launchOnlineAiFallback(), 0);
+            return 0;
+          }
+          return 25;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+
+    return () => window.clearInterval(interval);
+  }, [isSearchingOnline, aiFallbackEnabled, launchOnlineAiFallback]);
+
+  // Subscribe to Private Room for both host and joined guest (updates live custom board & launches match)
+  useEffect(() => {
+    if (!hostedRoom?.roomCode) return;
+    return subscribePrivateRoom(
+      hostedRoom.roomCode,
+      (roomDoc) => {
+        if (!roomDoc) {
+          setHostedRoom(null);
+          return;
+        }
+        const profile = onlineProfileRef.current;
+        if (roomDoc.status === 'started' && roomDoc.matchId) {
+          enterOnlineMatch(roomDoc.matchId);
+          return;
+        }
+        if (roomDoc.status === 'cancelled') {
+          setHostedRoom(null);
+          flashNotice('Private room was cancelled by host.');
+          return;
+        }
+        // If guest left or was cleared while we are NOT the host, exit staging room
+        if (roomDoc.status === 'open' && !roomDoc.guestUid && profile && roomDoc.hostUid !== profile.uid) {
+          setHostedRoom(null);
+          return;
+        }
+        setHostedRoom((prev) => (prev ? { ...prev, doc: roomDoc } : null));
+      },
+      (err) => {
+        setOnlineLobbyError(
+          extractReadableErrorMessage(err, 'Private room listener error.')
+        );
+      }
+    );
+  }, [hostedRoom?.roomCode, enterOnlineMatch, flashNotice]);
+
+  // Subscribe to live Online Match chat messages whenever in an online match
+  useEffect(() => {
+    if (!onlineMatchId || !onlineProfile) {
+      setMatchChatMessages([]);
+      return;
+    }
+    return subscribeMatchChat(
+      onlineMatchId,
+      (msgs) => setMatchChatMessages(msgs),
+      () => {}
+    );
+  }, [onlineMatchId, onlineProfile]);
+
+  // Subscribe to live Custom/Private Room chat messages whenever hosting/waiting in a room
+  useEffect(() => {
+    if (!hostedRoom?.roomCode || !onlineProfile) {
+      setRoomChatMessages([]);
+      return;
+    }
+    return subscribeRoomChat(
+      hostedRoom.roomCode,
+      (msgs) => setRoomChatMessages(msgs),
+      () => {}
+    );
+  }, [hostedRoom?.roomCode, onlineProfile]);
+
+  const handleSendMatchChat = useCallback(
+    async (text: string) => {
+      if (!onlineMatchId || !onlineProfile) return;
+      await sendMatchChatMessage({
+        matchId: onlineMatchId,
+        senderUid: onlineProfile.uid,
+        senderName: onlineProfile.displayName,
+        text,
+      });
+    },
+    [onlineMatchId, onlineProfile]
+  );
+
+  const handleSendRoomChat = useCallback(
+    async (text: string) => {
+      if (!hostedRoom?.roomCode || !onlineProfile) return;
+      await sendRoomChatMessage({
+        roomCode: hostedRoom.roomCode,
+        senderUid: onlineProfile.uid,
+        senderName: onlineProfile.displayName,
+        text,
+      });
+    },
+    [hostedRoom?.roomCode, onlineProfile]
+  );
+
+  // Handle ?room=CODE deep link once auth state resolves
+  useEffect(() => {
+    if (!pendingRoomCode || !onlineAuthResolved) return;
+    if (!onlineProfile) {
+      setActiveTab('new_game');
+      setNewGameSubTab('online');
+      setAccountModalOpen(true);
+      return;
+    }
+
+    const code = pendingRoomCode;
+    setPendingRoomCode(null);
+    // Clean ?room param from URL without reloading
+    const cleanUrl = new URL(window.location.href);
+    cleanUrl.searchParams.delete('room');
+    window.history.replaceState({}, '', cleanUrl.toString());
+
+    setActiveTab('new_game');
+    setNewGameSubTab('online');
+    joinPrivateRoom({
+      roomCode: code,
+      uid: onlineProfile.uid,
+      displayName: onlineProfile.displayName,
+      avatarUrl: playerAvatar,
+    })
+      .then((res) => {
+        if (res.status === 'started' && res.matchId) {
+          enterOnlineMatch(res.matchId);
+        } else {
+          setHostedRoom({
+            roomCode: res.roomCode,
+            inviteUrl: res.inviteUrl,
+            doc: res.room,
+          });
+          flashNotice(`Joined ${res.room.hostDisplayName}'s room! Host can customize starting pieces.`);
+        }
+      })
+      .catch((err) => {
+        setOnlineLobbyError(
+          extractReadableErrorMessage(err, 'Unable to join private room.')
+        );
+      });
+  }, [pendingRoomCode, onlineAuthResolved, onlineProfile, playerAvatar, enterOnlineMatch, flashNotice]);
+
+  // Clean up matchmaking queue ticket on unmount
+  useEffect(() => {
+    return () => {
+      const profile = onlineProfileRef.current;
+      if (profile) {
+        leaveQuickMatchQueue(profile.uid).catch(() => {});
+      }
+    };
+  }, []);
+
+  // Trigger AI opponent move with natural 180ms+ pacing beat (strictly blocked in online matches & during ability animations)
   useEffect(() => {
     const isAiTurn =
-      !settings.vsHuman &&
+      !isOnlineMatch &&
+      !isPrivateRoomStaging &&
+      !activeMatchConfig.vsHuman &&
       !isEditorActive &&
+      !coachReviewActive &&
+      !isAbilityAnimating &&
       gameState.status === 'playing' &&
-      gameState.turn !== settings.playerColor;
+      gameState.turn !== activeMatchConfig.playerColor;
 
     if (!isAiTurn) {
       setAiThinking(false);
@@ -413,9 +2103,10 @@ export default function App() {
         const res = await engine.chooseMove(gameState, settings.elo);
         if (token !== aiTurnTokenRef.current) return;
 
-        // Enforce a brief ~220ms natural pacing beat so opponent pieces glide visibly
+        // Enforce a natural ~280ms pacing beat & respect long cinematic skill VFX
         const elapsed = performance.now() - startTs;
-        const waitMs = Math.max(0, 220 - elapsed);
+        const skillWait = aiDelayUntilRef.current - performance.now();
+        const waitMs = Math.max(0, 280 - elapsed, skillWait);
         if (waitMs > 0) {
           await new Promise((r) => setTimeout(r, waitMs));
         }
@@ -435,36 +2126,243 @@ export default function App() {
 
     runAi();
   }, [
+    isOnlineMatch,
+    isPrivateRoomStaging,
     gameState,
-    settings.vsHuman,
-    settings.playerColor,
+    activeMatchConfig.vsHuman,
+    activeMatchConfig.playerColor,
     settings.elo,
     isEditorActive,
+    coachReviewActive,
+    isAbilityAnimating,
     engine,
     commitMove,
   ]);
 
-  // All legal moves for current live board
-  const allLegalMoves = useMemo(
-    () => (isViewingLive && gameState.status === 'playing' ? generateLegalMoves(gameState, true) : []),
-    [gameState, isViewingLive]
-  );
+  const interactiveBoardState =
+    isRetryInputActive && retryBoardState ? retryBoardState : gameState;
+
+  // All legal moves for current interactive board (live match OR active Retry board)
+  const allLegalMoves = useMemo(() => {
+    if (isRetryInputActive && retryBoardState) {
+      return generateLegalMoves(retryBoardState, true);
+    }
+    return isViewingLive && gameState.status === 'playing'
+      ? generateLegalMoves(
+          gameState,
+          true,
+          isOnlineMatch ? { requireMovedForAnimeSkills: true } : undefined
+        )
+      : [];
+  }, [gameState, isViewingLive, isRetryInputActive, retryBoardState, isOnlineMatch]);
 
   const selectedPiece = useMemo(
     () => (selectedPieceId ? getPieceById(displayedState.pieces, selectedPieceId) ?? null : null),
     [displayedState.pieces, selectedPieceId]
   );
 
+  // Active anime / buffed / requiem piece whose Codex card appears to the left of the EvalBar
+  const codexPiece: CodexPreviewPiece | null = useMemo(() => {
+    if (isPrivateRoomHostCustomizing) {
+      if (roomBrush.kind === 'piece' && isSpecialCodexPiece(roomBrush)) {
+        return {
+          color: roomBrush.color,
+          type: roomBrush.type,
+          tier: roomBrush.tier,
+          heroId: roomBrush.heroId,
+        };
+      }
+      return null;
+    }
+    if (isEditorActive) {
+      if (editorBrush.kind === 'piece' && isSpecialCodexPiece(editorBrush)) {
+        return {
+          color: editorBrush.color,
+          type: editorBrush.type,
+          tier: editorBrush.tier,
+          heroId: editorBrush.heroId,
+        };
+      }
+      return null;
+    }
+    if (!isViewingLive && !isRetryInputActive) return null;
+    const activeCandidate = activeSkill?.piece ?? selectedPiece;
+    if (activeCandidate && isSpecialCodexPiece(activeCandidate)) {
+      return activeCandidate;
+    }
+    return null;
+  }, [
+    isPrivateRoomHostCustomizing,
+    roomBrush,
+    isEditorActive,
+    editorBrush,
+    isViewingLive,
+    isRetryInputActive,
+    activeSkill,
+    selectedPiece,
+  ]);
+
+  const hasSpecialPieces = useMemo(
+    () => Boolean(codexPiece) || displayedState.pieces.some((p) => isSpecialCodexPiece(p)),
+    [codexPiece, displayedState.pieces]
+  );
+
+  const boardWidthClass = hasSpecialPieces
+    ? 'w-[min(88vw,calc(100vh-175px),680px)] lg:w-[min(calc(100vh-175px),calc(100vw-944px),640px)] xl:w-[min(calc(100vh-175px),calc(100vw-1012px),680px)]'
+    : 'w-[min(88vw,calc(100vh-175px),680px)]';
+
   const legalMovesForSelected = useMemo(() => {
-    if (!selectedPieceId || !isViewingLive) return [];
+    if (!selectedPieceId || (!isViewingLive && !isRetryInputActive)) return [];
     return allLegalMoves.filter((m) => m.pieceId === selectedPieceId);
-  }, [allLegalMoves, selectedPieceId, isViewingLive]);
+  }, [allLegalMoves, selectedPieceId, isViewingLive, isRetryInputActive]);
+
+  const blockedCapturesForSelected = useMemo(() => {
+    if (!selectedPiece || (!isViewingLive && !isRetryInputActive)) return [];
+    return getBlockedCapturesForPiece(interactiveBoardState, selectedPiece);
+  }, [interactiveBoardState, selectedPiece, isViewingLive, isRetryInputActive]);
+
+  const triggerBlockedCaptureKnockback = useCallback(
+    (blocked: BlockedCaptureRejection) => {
+      if (knockbackRecoilTimerRef.current !== null) {
+        window.clearTimeout(knockbackRecoilTimerRef.current);
+        knockbackRecoilTimerRef.current = null;
+      }
+      if (knockbackClearTimerRef.current !== null) {
+        window.clearTimeout(knockbackClearTimerRef.current);
+        knockbackClearTimerRef.current = null;
+      }
+      if (rejectedPopupTimerRef.current !== null) {
+        window.clearTimeout(rejectedPopupTimerRef.current);
+        rejectedPopupTimerRef.current = null;
+      }
+
+      // Lunge attacking piece 75% toward the protected anime/domain piece
+      const lungeRow = blocked.fromRow + (blocked.toRow - blocked.fromRow) * 0.75;
+      const lungeCol = blocked.fromCol + (blocked.toCol - blocked.fromCol) * 0.75;
+      setPiecePositionOverrides((prev) => ({
+        ...prev,
+        [blocked.attackerId]: { row: lungeRow, col: lungeCol },
+      }));
+      setKnockbackImpactSquare({
+        row: blocked.toRow,
+        col: blocked.toCol,
+        heroId: blocked.heroId,
+      });
+
+      // Play Gojo / Saitama custom block voice SFX (or fallback deflection SFX)
+      soundEngine.playBlockedCapture(blocked.heroId);
+
+      // Instant knockback to original position + screen shake (does NOT count as a move)
+      knockbackRecoilTimerRef.current = window.setTimeout(() => {
+        knockbackRecoilTimerRef.current = null;
+        setPiecePositionOverrides((prev) => {
+          const next = { ...prev };
+          delete next[blocked.attackerId];
+          return next;
+        });
+        triggerScreenShake();
+      }, 95);
+
+      knockbackClearTimerRef.current = window.setTimeout(() => {
+        knockbackClearTimerRef.current = null;
+        setKnockbackImpactSquare(null);
+      }, 520);
+
+      const targetPiece = getPieceById(interactiveBoardState.pieces, blocked.targetId);
+      setRejectedCapturePopup({
+        id: `reject_${Date.now()}`,
+        title: blocked.title,
+        reason: blocked.reason,
+        heroId: blocked.heroId,
+        targetPiece,
+      });
+
+      rejectedPopupTimerRef.current = window.setTimeout(() => {
+        rejectedPopupTimerRef.current = null;
+        setRejectedCapturePopup(null);
+      }, 4500);
+    },
+    [interactiveBoardState.pieces, triggerScreenShake]
+  );
 
   const canHumanInteract =
-    isViewingLive &&
-    gameState.status === 'playing' &&
-    !aiThinking &&
-    (settings.vsHuman || gameState.turn === settings.playerColor);
+    isRetryInputActive ||
+    (isViewingLive &&
+      gameState.status === 'playing' &&
+      !aiThinking &&
+      !isAbilityAnimating &&
+      (isOnlineMatch
+        ? onlineMatch?.status === 'playing' && gameState.turn === myOnlineColor
+        : activeMatchConfig.vsHuman || gameState.turn === activeMatchConfig.playerColor));
+
+  // Evaluate a player's Retry attempt during Coach Review without touching match history
+  const handleRetryAttempt = useCallback(
+    async (candidate: ChessMove) => {
+      if (!retryBoardState || !reviewReport || viewPly === null) return;
+      const analyzed = reviewReport.moves.find((m) => m.ply === viewPly);
+      if (!analyzed) return;
+
+      const applied = applyMove(retryBoardState, candidate);
+      setRetryBoardState(applied.state);
+      setSelectedPieceId(null);
+
+      if (applied.capturedPieces.length > 0) soundEngine.playCapture();
+      else soundEngine.playMove();
+
+      // Exact match to engine best move -> immediate celebration
+      if (analyzed.bestMoveUci && applied.uci === analyzed.bestMoveUci) {
+        setRetryState({
+          status: 'success',
+          playedSan: applied.san,
+          matchedBest: true,
+          evalLabel: analyzed.evalBeforeLabel,
+          evalScore: analyzed.evalBefore,
+        });
+        return;
+      }
+
+      // Otherwise evaluate the tried move quickly to verify if it's genuinely stronger
+      const retryEval = await engine.evaluatePosition(applied.state, 8);
+      const beforeMover =
+        analyzed.mover === 'w'
+          ? scoreToNumericCp(analyzed.evalBefore)
+          : -scoreToNumericCp(analyzed.evalBefore);
+      const afterRetryMover =
+        analyzed.mover === 'w'
+          ? scoreToNumericCp(retryEval)
+          : -scoreToNumericCp(retryEval);
+      const afterGameMover =
+        analyzed.mover === 'w'
+          ? scoreToNumericCp(analyzed.evalAfter)
+          : -scoreToNumericCp(analyzed.evalAfter);
+
+      const retryCpLoss = Math.max(0, beforeMover - afterRetryMover);
+      const improvedBy = afterRetryMover - afterGameMover;
+
+      if (
+        applied.state.status === 'checkmate' ||
+        retryCpLoss <= 35 ||
+        (improvedBy >= 90 && retryCpLoss <= 85)
+      ) {
+        setRetryState({
+          status: 'success',
+          playedSan: applied.san,
+          matchedBest: retryCpLoss <= 15,
+          evalLabel: formatEvalLabel(retryEval),
+          evalScore: retryEval,
+        });
+      } else {
+        setRetryState({
+          status: 'wrong',
+          playedSan: applied.san,
+          matchedBest: false,
+          evalLabel: formatEvalLabel(retryEval),
+          evalScore: retryEval,
+        });
+      }
+    },
+    [engine, retryBoardState, reviewReport, viewPly]
+  );
 
   const tryExecutePieceMove = useCallback(
     (pieceId: string, toRow: number, toCol: number) => {
@@ -472,7 +2370,20 @@ export default function App() {
       const candidates = allLegalMoves.filter(
         (m) => m.pieceId === pieceId && !m.skillId && m.toRow === toRow && m.toCol === toCol
       );
-      if (candidates.length === 0) return;
+      if (candidates.length === 0) {
+        const blocked = getBlockedCaptureAt(interactiveBoardState, pieceId, toRow, toCol);
+        if (blocked) {
+          triggerBlockedCaptureKnockback(blocked);
+        }
+        return;
+      }
+
+      if (isRetryInputActive) {
+        // Default to Queen promotion during quick retry if pawn reaches last rank
+        const chosen = candidates.find((c) => c.promotion === 'q') ?? candidates[0];
+        handleRetryAttempt(chosen);
+        return;
+      }
 
       // Check if promotion choice is needed
       if (candidates.length > 1 && candidates.some((c) => c.promotion)) {
@@ -483,14 +2394,86 @@ export default function App() {
         }
       }
 
+      setRejectedCapturePopup(null);
       commitMove(candidates[0], false);
     },
-    [allLegalMoves, canHumanInteract, commitMove, gameState.pieces]
+    [
+      allLegalMoves,
+      canHumanInteract,
+      commitMove,
+      gameState.pieces,
+      handleRetryAttempt,
+      interactiveBoardState,
+      isRetryInputActive,
+      triggerBlockedCaptureKnockback,
+    ]
   );
 
-  // Handle board square clicks (Play Mode + Editor Mode)
+  const mutatePrivateRoomBoard = useCallback(
+    (
+      updater: (
+        prevPieces: PrivateRoomPieceSpec[],
+        prevTurn: Color
+      ) => { pieces: PrivateRoomPieceSpec[]; turn: Color }
+    ) => {
+      const cur = hostedRoomRef.current;
+      const profile = onlineProfileRef.current;
+      if (!cur?.doc || cur.doc.status !== 'ready' || !profile || cur.doc.hostUid !== profile.uid) {
+        return;
+      }
+      const { pieces, turn } = updater(cur.doc.customPieces ?? [], cur.doc.customTurn ?? 'w');
+      const nextRoom: typeof cur = {
+        ...cur,
+        doc: {
+          ...cur.doc,
+          customPieces: pieces,
+          customTurn: turn,
+        },
+      };
+      hostedRoomRef.current = nextRoom;
+      setHostedRoom(nextRoom);
+      updatePrivateRoomBoard({
+        roomCode: cur.roomCode,
+        pieces,
+        turn,
+      }).catch((err) => {
+        setOnlineLobbyError(
+          extractReadableErrorMessage(err, 'Unable to sync custom pieces.')
+        );
+      });
+    },
+    []
+  );
+
+  // Handle board square clicks (Play Mode + Solo Editor Mode + Private Room Host Customizer)
   const handleSquareClick = useCallback(
     (row: number, col: number) => {
+      soundEngine.unlock();
+      if (isPrivateRoomHostCustomizing) {
+        mutatePrivateRoomBoard((prevPieces, turn) => {
+          const next = prevPieces.filter((p) => !(p.row === row && p.col === col));
+          if (roomBrush.kind === 'erase') {
+            return { pieces: next, turn };
+          }
+          const filtered =
+            roomBrush.type === 'k' && roomBrush.tier !== 'anime'
+              ? next.filter((p) => !(p.color === roomBrush.color && p.type === 'k'))
+              : next;
+          const added: PrivateRoomPieceSpec = {
+            color: roomBrush.color,
+            type: roomBrush.type,
+            tier: roomBrush.tier,
+            row,
+            col,
+          };
+          if (roomBrush.heroId) {
+            added.heroId = roomBrush.heroId;
+          }
+          return { pieces: [...filtered, added], turn };
+        });
+        return;
+      }
+
       if (isEditorActive) {
         setEditorState((prev) => {
           const next = cloneState(prev);
@@ -534,11 +2517,18 @@ export default function App() {
           tryExecutePieceMove(selectedPieceId, row, col);
           return;
         }
+        const blocked = blockedCapturesForSelected.find(
+          (b) => b.toRow === row && b.toCol === col
+        );
+        if (blocked) {
+          triggerBlockedCaptureKnockback(blocked);
+          return;
+        }
       }
 
       // Otherwise select friendly piece on square (or deselect)
-      const clickedPiece = getPieceAt(gameState.pieces, row, col);
-      if (clickedPiece && clickedPiece.color === gameState.turn) {
+      const clickedPiece = getPieceAt(interactiveBoardState.pieces, row, col);
+      if (clickedPiece && clickedPiece.color === interactiveBoardState.turn) {
         setSelectedPieceId(clickedPiece.id === selectedPieceId ? null : clickedPiece.id);
         setActiveSkill(null);
       } else {
@@ -547,20 +2537,36 @@ export default function App() {
       }
     },
     [
+      isPrivateRoomHostCustomizing,
+      mutatePrivateRoomBoard,
+      roomBrush,
       isEditorActive,
       editorBrush,
       canHumanInteract,
       selectedPieceId,
       legalMovesForSelected,
+      blockedCapturesForSelected,
       tryExecutePieceMove,
-      gameState.pieces,
-      gameState.turn,
+      triggerBlockedCaptureKnockback,
+      interactiveBoardState.pieces,
+      interactiveBoardState.turn,
     ]
   );
 
-  // Handle pointer drag-and-drop (Play Mode + Editor Mode)
+  // Handle pointer drag-and-drop (Play Mode + Solo Editor Mode + Private Room Host Customizer)
   const handlePieceDragDrop = useCallback(
     (pieceId: string, toRow: number, toCol: number) => {
+      soundEngine.unlock();
+      if (isPrivateRoomHostCustomizing && roomCustomState) {
+        const dragged = roomCustomState.pieces.find((p) => p.id === pieceId);
+        if (!dragged || (dragged.row === toRow && dragged.col === toCol)) return;
+        const nextPieces = roomCustomState.pieces
+          .filter((p) => p.id === pieceId || !(p.row === toRow && p.col === toCol))
+          .map((p) => (p.id === pieceId ? { ...p, row: toRow, col: toCol } : p));
+        const nextSpecs = serializePiecesToSpecs(nextPieces);
+        mutatePrivateRoomBoard((_, turn) => ({ pieces: nextSpecs, turn }));
+        return;
+      }
       if (isEditorActive) {
         setEditorState((prev) => {
           const next = cloneState(prev);
@@ -579,23 +2585,48 @@ export default function App() {
         });
         return;
       }
+      if (!canHumanInteract) return;
       tryExecutePieceMove(pieceId, toRow, toCol);
     },
-    [isEditorActive, tryExecutePieceMove]
+    [
+      isPrivateRoomHostCustomizing,
+      mutatePrivateRoomBoard,
+      roomCustomState,
+      isEditorActive,
+      canHumanInteract,
+      tryExecutePieceMove,
+    ]
   );
 
-  const handleEditorRightClick = useCallback((row: number, col: number) => {
-    setEditorState((prev) => {
-      const next = cloneState(prev);
-      next.pieces = next.pieces.filter((p) => !(p.row === row && p.col === col));
-      return next;
-    });
-  }, []);
+  const handleEditorRightClick = useCallback(
+    (row: number, col: number) => {
+      if (isPrivateRoomHostCustomizing) {
+        mutatePrivateRoomBoard((prevPieces, turn) => ({
+          pieces: prevPieces.filter((p) => !(p.row === row && p.col === col)),
+          turn,
+        }));
+        return;
+      }
+      setEditorState((prev) => {
+        const next = cloneState(prev);
+        next.pieces = next.pieces.filter((p) => !(p.row === row && p.col === col));
+        return next;
+      });
+    },
+    [isPrivateRoomHostCustomizing, mutatePrivateRoomBoard]
+  );
 
   // Activate a skill from SkillBar
   const handleSelectSkill = useCallback(
     (piece: Piece, skillId: SkillId) => {
+      soundEngine.unlock();
       if (!canHumanInteract) return;
+      if (isOnlineMatch && piece.tier === 'anime' && !piece.hasMoved) {
+        flashNotice(
+          'Online Rule: Move this anime piece at least once before activating its abilities.'
+        );
+        return;
+      }
 
       // Requiem King: Return to Zero — rewinds last full turn (undoing opponent's move & restoring pieces)
       if (skillId === 'return_to_zero') {
@@ -625,6 +2656,34 @@ export default function App() {
         setSelectedPieceId(null);
         setActiveSkill(null);
         flashNotice('Requiem King activated Return to Zero! Turn rewound.');
+
+        const activeOnline = onlineMatchRef.current;
+        const activeProfile = onlineProfileRef.current;
+        if (activeOnline && activeProfile && myOnlineColor && activeOnline.status === 'playing') {
+          const expectedVersion = activeOnline.stateVersion;
+          lastSyncedVersionRef.current = Math.max(
+            lastSyncedVersionRef.current,
+            expectedVersion + 1
+          );
+          commitOnlineActionTransaction({
+            matchId: activeOnline.id,
+            actorUid: activeProfile.uid,
+            actorColor: myOnlineColor,
+            expectedVersion,
+            actionType: 'rewind',
+            payload: { rewindSteps },
+            nextState: restored,
+            san: 'Return to Zero',
+            cutsceneMs: getActionCutsceneMs('rewind'),
+          }).catch((err) => {
+            console.warn('[Online Rewind Sync Error]', err);
+            const latest = onlineMatchRef.current;
+            if (latest) {
+              lastSyncedVersionRef.current = latest.stateVersion;
+              setGameState(cloneState(latest.stateSnapshot));
+            }
+          });
+        }
         return;
       }
 
@@ -650,12 +2709,13 @@ export default function App() {
         setActiveSkill({ piece, skillId });
       }
     },
-    [activeSkill, canHumanInteract, commitMove, flashNotice, history, spawnVfx]
+    [activeSkill, canHumanInteract, commitMove, flashNotice, history, isOnlineMatch, myOnlineColor, spawnVfx]
   );
 
   // Confirm targeted skill on board click
   const handleSkillConfirmSquare = useCallback(
     (row: number, col: number) => {
+      soundEngine.unlock();
       if (!activeSkill || !canHumanInteract) return;
       const { piece, skillId } = activeSkill;
 
@@ -664,7 +2724,28 @@ export default function App() {
           const valid = getShieldBashTargets(gameState, piece).find(
             (t) => t.target.row === row && t.target.col === col
           );
-          if (!valid) return;
+          if (!valid) {
+            const clickedTarget = getPieceAt(gameState.pieces, row, col);
+            if (
+              clickedTarget &&
+              clickedTarget.color !== piece.color &&
+              clickedTarget.heroId === 'saitama' &&
+              chebyshevDist(piece.row, piece.col, row, col) === 1
+            ) {
+              triggerBlockedCaptureKnockback({
+                attackerId: piece.id,
+                targetId: clickedTarget.id,
+                fromRow: piece.row,
+                fromCol: piece.col,
+                toRow: row,
+                toCol: col,
+                title: 'One Punch · Immovable Hero',
+                reason: 'This piece can only be taken using the King/Queen.',
+                heroId: 'saitama',
+              });
+            }
+            return;
+          }
           commitMove(
             {
               pieceId: piece.id,
@@ -702,7 +2783,31 @@ export default function App() {
           const target = getCleaveTargets(gameState, piece).find(
             (t) => t.row === row && t.col === col
           );
-          if (!target) return;
+          if (!target) {
+            const clickedTarget = getPieceAt(gameState.pieces, row, col);
+            if (
+              clickedTarget &&
+              clickedTarget.color !== piece.color &&
+              chebyshevDist(piece.row, piece.col, row, col) <= 2
+            ) {
+              const block = getCaptureBlockReason(piece, clickedTarget, gameState);
+              if (block || clickedTarget.heroId === 'saitama') {
+                triggerBlockedCaptureKnockback({
+                  attackerId: piece.id,
+                  targetId: clickedTarget.id,
+                  fromRow: piece.row,
+                  fromCol: piece.col,
+                  toRow: row,
+                  toCol: col,
+                  title: block?.title ?? 'One Punch · Immovable Hero',
+                  reason:
+                    block?.reason ?? 'This piece can only be taken using the King/Queen.',
+                  heroId: block?.heroId ?? 'saitama',
+                });
+              }
+            }
+            return;
+          }
           commitMove(
             {
               pieceId: piece.id,
@@ -797,17 +2902,271 @@ export default function App() {
         }
       }
     },
-    [activeSkill, canHumanInteract, commitMove, gameState]
+    [activeSkill, canHumanInteract, commitMove, gameState, triggerBlockedCaptureKnockback]
   );
 
-  // Start a new match in any mode
+  // Leave active online match cleanly
+  const leaveOnlineMatch = useCallback(() => {
+    sessionStorage.removeItem(ONLINE_MATCH_STORAGE_KEY);
+    activeOnlineMatchIdRef.current = null;
+    autoOrientedMatchKeyRef.current = null;
+    lastSyncedVersionRef.current = -1;
+    setOnlineMatchId(null);
+    setOnlineMatch(null);
+    setOnlineClockPaused(false);
+    setGameOverModalOpen(false);
+    setFlipped(shouldFlipBoardForPlayer(activeMatchConfig.playerColor));
+  }, [activeMatchConfig.playerColor]);
+
+  // Online Lobby Handlers
+  const handleOpenOnlineTab = useCallback(() => {
+    if (coachReviewActive) handleExitCoachReview();
+    setActiveTab('new_game');
+    setNewGameSubTab('online');
+    if (onlineAuthResolved && !onlineProfile) {
+      setAccountModalOpen(true);
+    }
+  }, [coachReviewActive, onlineAuthResolved, onlineProfile]);
+
+  const handleSelectOnlineMode = useCallback(
+    (mode: OnlineModeId) => {
+      setOnlineMode(mode);
+      if (!onlineProfile) {
+        setAccountModalOpen(true);
+      }
+    },
+    [onlineProfile]
+  );
+
+  const handleStartQuickMatch = useCallback(async () => {
+    setOnlineLobbyError(null);
+    if (!onlineProfile) {
+      setAccountModalOpen(true);
+      return;
+    }
+    try {
+      const res = await joinQuickMatchQueue({
+        uid: onlineProfile.uid,
+        displayName: onlineProfile.displayName,
+        avatarUrl: playerAvatar,
+        mode: onlineMode,
+        timeControl: onlineTimeControl,
+      });
+      if (res.matched && res.matchId) {
+        enterOnlineMatch(res.matchId);
+      } else {
+        setIsSearchingOnline(true);
+      }
+    } catch (err) {
+      setOnlineLobbyError(
+        extractReadableErrorMessage(err, 'Unable to join matchmaking queue.')
+      );
+    }
+  }, [onlineProfile, playerAvatar, onlineMode, onlineTimeControl, enterOnlineMatch]);
+
+  const handleCancelQuickMatch = useCallback(async () => {
+    setIsSearchingOnline(false);
+    if (onlineProfile) {
+      await leaveQuickMatchQueue(onlineProfile.uid);
+    }
+  }, [onlineProfile]);
+
+  const handleCreatePrivateRoom = useCallback(async () => {
+    setOnlineLobbyError(null);
+    if (!onlineProfile) {
+      setAccountModalOpen(true);
+      return;
+    }
+    try {
+      const created = await createPrivateRoom({
+        uid: onlineProfile.uid,
+        displayName: onlineProfile.displayName,
+        avatarUrl: playerAvatar,
+        mode: onlineMode,
+        timeControl: onlineTimeControl,
+      });
+      setHostColorChoice('random');
+      setHostedRoom({
+        roomCode: created.roomCode,
+        inviteUrl: created.inviteUrl,
+        doc: null,
+      });
+    } catch (err) {
+      setOnlineLobbyError(
+        extractReadableErrorMessage(err, 'Unable to create private room.')
+      );
+    }
+  }, [onlineProfile, playerAvatar, onlineMode, onlineTimeControl]);
+
+  const handleRoomChangeTurn = useCallback(
+    (turn: Color) => {
+      mutatePrivateRoomBoard((pieces) => ({ pieces, turn }));
+    },
+    [mutatePrivateRoomBoard]
+  );
+
+  const handleRoomClearBoard = useCallback(() => {
+    mutatePrivateRoomBoard((_, turn) => ({ pieces: [], turn }));
+  }, [mutatePrivateRoomBoard]);
+
+  const handleRoomDefaultSetup = useCallback(() => {
+    const cur = hostedRoomRef.current;
+    const mode = cur?.doc?.mode ?? onlineMode;
+    const fresh = createOnlineModeState(mode, generateMatchSeed());
+    mutatePrivateRoomBoard(() => ({
+      pieces: serializePiecesToSpecs(fresh.pieces),
+      turn: fresh.turn,
+    }));
+  }, [mutatePrivateRoomBoard, onlineMode]);
+
+  const handleRoomMirrorArmy = useCallback(() => {
+    mutatePrivateRoomBoard((pieces, turn) => ({
+      pieces: mirrorPieceSpecs(pieces),
+      turn,
+    }));
+  }, [mutatePrivateRoomBoard]);
+
+  const handleCancelPrivateRoom = useCallback(async () => {
+    if (!hostedRoom) return;
+    const code = hostedRoom.roomCode;
+    setHostedRoom(null);
+    setHostColorChoice('random');
+    setFlipped(shouldFlipBoardForPlayer(activeMatchConfig.playerColor));
+    await cancelPrivateRoom(code);
+  }, [hostedRoom, activeMatchConfig.playerColor]);
+
+  const handleLeavePrivateRoomGuest = useCallback(async () => {
+    if (!hostedRoom) return;
+    const code = hostedRoom.roomCode;
+    setHostedRoom(null);
+    setHostColorChoice('random');
+    setFlipped(shouldFlipBoardForPlayer(activeMatchConfig.playerColor));
+    await leavePrivateRoomGuest(code);
+  }, [hostedRoom, activeMatchConfig.playerColor]);
+
+  const handleStartPrivateRoomMatch = useCallback(
+    async (chosenColor: Color | 'random') => {
+      if (!hostedRoom || !onlineProfile) return;
+      setOnlineLobbyError(null);
+      try {
+        const matchId = await startPrivateRoomMatch({
+          roomCode: hostedRoom.roomCode,
+          hostUid: onlineProfile.uid,
+          hostColorChoice: chosenColor,
+          customPieces: hostedRoom.doc?.customPieces,
+          customTurn: hostedRoom.doc?.customTurn,
+        });
+        enterOnlineMatch(matchId);
+      } catch (err) {
+        setOnlineLobbyError(
+          extractReadableErrorMessage(err, 'Unable to start private room match.')
+        );
+      }
+    },
+    [hostedRoom, onlineProfile, enterOnlineMatch]
+  );
+
+  const handleJoinPrivateRoom = useCallback(
+    async (roomCode: string) => {
+      setOnlineLobbyError(null);
+      if (!onlineProfile) {
+        setPendingRoomCode(normalizeRoomCode(roomCode));
+        setAccountModalOpen(true);
+        return;
+      }
+      try {
+        const res = await joinPrivateRoom({
+          roomCode,
+          uid: onlineProfile.uid,
+          displayName: onlineProfile.displayName,
+          avatarUrl: playerAvatar,
+        });
+        if (res.status === 'started' && res.matchId) {
+          enterOnlineMatch(res.matchId);
+        } else {
+          setHostColorChoice('random');
+          setHostedRoom({
+            roomCode: res.roomCode,
+            inviteUrl: res.inviteUrl,
+            doc: res.room,
+          });
+          flashNotice(
+            `Joined ${res.room.hostDisplayName}'s room! Host can customize starting pieces.`
+          );
+        }
+      } catch (err) {
+        setOnlineLobbyError(
+          extractReadableErrorMessage(err, 'Unable to join private room.')
+        );
+      }
+    },
+    [onlineProfile, playerAvatar, enterOnlineMatch, flashNotice]
+  );
+
+  const handleOfferDrawOnline = useCallback(() => {
+    if (!onlineMatch || !myOnlineColor) return;
+    offerOrClearDrawOnline(onlineMatch.id, myOnlineColor).catch((err) =>
+      setOnlineLobbyError(extractReadableErrorMessage(err, 'Failed to offer draw.'))
+    );
+  }, [onlineMatch, myOnlineColor]);
+
+  const handleDeclineOrCancelDrawOnline = useCallback(() => {
+    if (!onlineMatch) return;
+    offerOrClearDrawOnline(onlineMatch.id, null).catch((err) =>
+      setOnlineLobbyError(extractReadableErrorMessage(err, 'Failed to update draw offer.'))
+    );
+  }, [onlineMatch]);
+
+  const handleAcceptDrawOnline = useCallback(() => {
+    if (!onlineMatch || !onlineProfile) return;
+    acceptDrawOfferOnline(onlineMatch.id, onlineProfile.uid).catch((err) =>
+      setOnlineLobbyError(extractReadableErrorMessage(err, 'Failed to accept draw.'))
+    );
+  }, [onlineMatch, onlineProfile]);
+
+  const handleResignOnline = useCallback(() => {
+    if (!onlineMatch || !onlineProfile || onlineMatch.status !== 'playing') return;
+    resignOnlineMatch(onlineMatch.id, onlineProfile.uid).catch((err) =>
+      setOnlineLobbyError(extractReadableErrorMessage(err, 'Failed to resign.'))
+    );
+  }, [onlineMatch, onlineProfile]);
+
+  const handleRequestRematchOnline = useCallback(async () => {
+    if (!onlineMatch || !onlineProfile) return;
+    try {
+      const newMatchId = await requestOrAcceptRematchOnline(
+        onlineMatch.id,
+        onlineProfile.uid
+      );
+      if (newMatchId) {
+        enterOnlineMatch(newMatchId);
+      }
+    } catch (err) {
+      setOnlineLobbyError(
+        extractReadableErrorMessage(err, 'Failed to request rematch.')
+      );
+    }
+  }, [onlineMatch, onlineProfile, enterOnlineMatch]);
+
+  // Start a new offline match in any mode
   const startMode = useCallback(
     (mode: GameModeId, override?: Partial<MatchSettings>) => {
+      if (isOnlineMatch) {
+        leaveOnlineMatch();
+      }
       const merged: MatchSettings = { ...settings, ...override, mode };
       setSettings(merged);
+      setActiveMatchConfig({
+        mode,
+        playerColor: merged.playerColor,
+        vsHuman: merged.vsHuman,
+        timeControlSeconds: merged.timeControlSeconds,
+      });
       saveElo(merged.elo);
 
       aiTurnTokenRef.current += 1;
+      cancelPendingZaWarudo();
+      coachVoice.stop();
       const fresh = createModeState(mode, {
         flipSides: merged.flipSides,
         nineExtra: merged.nineExtra,
@@ -821,22 +3180,47 @@ export default function App() {
       setDyingPieces([]);
       setGameOverModalOpen(false);
       setReviewOpen(false);
+      setCoachReviewActive(false);
+      setPreviewBestState(null);
+      setRetryBoardState(null);
+      setRetryState({ status: 'idle' });
       setReviewReport(null);
-      setFlipped(merged.playerColor === 'b');
+      matchSessionIdRef.current = `match_${Date.now()}`;
+      setFlipped(shouldFlipBoardForPlayer(merged.playerColor));
       setWhiteTime(merged.timeControlSeconds > 0 ? merged.timeControlSeconds : null);
       setBlackTime(merged.timeControlSeconds > 0 ? merged.timeControlSeconds : null);
-      setActiveTab('moves');
+      setActiveTab('history');
+      setHistorySubTab('live');
     },
-    [settings]
+    [settings, cancelPendingZaWarudo, isOnlineMatch, leaveOnlineMatch]
   );
 
-  const handleUpdateSettings = useCallback((partial: Partial<MatchSettings>) => {
-    setSettings((prev) => {
-      const next = { ...prev, ...partial };
-      if (partial.elo !== undefined) saveElo(partial.elo);
-      return next;
-    });
-  }, []);
+  const handleUpdateSettings = useCallback(
+    (partial: Partial<MatchSettings>) => {
+      setSettings((prev) => {
+        const next = { ...prev, ...partial };
+        if (partial.elo !== undefined) saveElo(partial.elo);
+        return next;
+      });
+      if (partial.playerColor !== undefined) {
+        if (isEditorActive) {
+          setFlipped(shouldFlipBoardForPlayer(partial.playerColor));
+        } else if (
+          !isOnlineMatch &&
+          !isPrivateRoomStaging &&
+          !coachReviewActive &&
+          history.length === 0
+        ) {
+          setActiveMatchConfig((prev) => ({
+            ...prev,
+            playerColor: partial.playerColor as Color,
+          }));
+          setFlipped(shouldFlipBoardForPlayer(partial.playerColor));
+        }
+      }
+    },
+    [isEditorActive, isOnlineMatch, isPrivateRoomStaging, coachReviewActive, history.length]
+  );
 
   // Editor controls
   const handleClearEditor = () => {
@@ -873,7 +3257,13 @@ export default function App() {
       return;
     }
 
+    if (isOnlineMatch) {
+      leaveOnlineMatch();
+    }
+
     aiTurnTokenRef.current += 1;
+    cancelPendingZaWarudo();
+    coachVoice.stop();
     const piecesCopy = editorState.pieces.map((p) => ({
       ...p,
       id: makePieceId(`${p.color}${p.heroId ?? p.type}`),
@@ -882,16 +3272,30 @@ export default function App() {
     }));
     const fresh = createGameStateFromPieces(piecesCopy, editorTurn);
     setSettings((prev) => ({ ...prev, mode: 'custom', vsHuman }));
+    setActiveMatchConfig({
+      mode: 'custom',
+      playerColor: settings.playerColor,
+      vsHuman,
+      timeControlSeconds: settings.timeControlSeconds,
+    });
     setGameState(fresh);
     setHistory([]);
     setViewPly(null);
     setSelectedPieceId(null);
     setActiveSkill(null);
     setGameOverModalOpen(false);
+    setReviewOpen(false);
+    setCoachReviewActive(false);
+    setPreviewBestState(null);
+    setRetryBoardState(null);
+    setRetryState({ status: 'idle' });
     setReviewReport(null);
+    matchSessionIdRef.current = `match_${Date.now()}`;
+    setFlipped(settings.playerColor === 'b');
     setWhiteTime(settings.timeControlSeconds > 0 ? settings.timeControlSeconds : null);
     setBlackTime(settings.timeControlSeconds > 0 ? settings.timeControlSeconds : null);
-    setActiveTab('moves');
+    setActiveTab('history');
+    setHistorySubTab('live');
   };
 
   const handleSavePreset = (name: string) => {
@@ -939,12 +3343,13 @@ export default function App() {
     saveCustomPresets(next);
   };
 
-  // Takeback / Undo
+  // Takeback / Undo (disabled in live online matches)
   const handleUndo = () => {
-    if (history.length === 0) return;
+    if (isOnlineMatch || history.length === 0) return;
     aiTurnTokenRef.current += 1;
+    cancelPendingZaWarudo();
     setAiThinking(false);
-    const steps = !settings.vsHuman && history.length >= 2 && gameState.turn === settings.playerColor ? 2 : 1;
+    const steps = !activeMatchConfig.vsHuman && history.length >= 2 && gameState.turn === activeMatchConfig.playerColor ? 2 : 1;
     const targetIdx = Math.max(0, history.length - steps);
     const restored = cloneState(history[targetIdx].stateBefore);
     setGameState(restored);
@@ -956,15 +3361,57 @@ export default function App() {
   };
 
   const handleResign = () => {
+    if (isOnlineMatch) {
+      handleResignOnline();
+      return;
+    }
     if (gameState.status !== 'playing') return;
     aiTurnTokenRef.current += 1;
     setAiThinking(false);
-    const loser = settings.vsHuman ? gameState.turn : settings.playerColor;
+    const loser = activeMatchConfig.vsHuman ? gameState.turn : activeMatchConfig.playerColor;
     const winner: Color = loser === 'w' ? 'b' : 'w';
     setGameState((prev) => ({ ...prev, status: 'resigned', winner }));
     soundEngine.playGameEnd(false);
     setGameOverModalOpen(true);
   };
+
+  const clearReviewSubmodes = useCallback(() => {
+    setPreviewBestState(null);
+    setRetryBoardState(null);
+    setRetryState({ status: 'idle' });
+    setSelectedPieceId(null);
+  }, []);
+
+  const playReviewMoveSfx = useCallback(
+    (ply: number) => {
+      if (ply <= 0) return;
+      const snap = history.find((h) => h.ply === ply);
+      if (!snap) return;
+      if (snap.stateAfter.inCheck) {
+        soundEngine.playCheck();
+      } else if (snap.move.promotion) {
+        soundEngine.playPromote();
+      } else if (snap.move.isCastle) {
+        soundEngine.playCastle();
+      } else if (snap.capturedPieces.length > 0) {
+        soundEngine.playCapture();
+      } else {
+        soundEngine.playMove();
+      }
+    },
+    [history]
+  );
+
+  const handleSelectReviewPly = useCallback(
+    (ply: number) => {
+      clearReviewSubmodes();
+      setViewPly(ply);
+      if (coachReviewActive) {
+        playReviewMoveSfx(ply);
+      }
+    },
+    [clearReviewSubmodes, coachReviewActive, playReviewMoveSfx]
+  );
 
   // Post-Match Stockfish 19 Game Review
   const handleOpenGameReview = async () => {
@@ -987,16 +3434,331 @@ export default function App() {
     }
   };
 
-  // Best-move arrow during Game Review scrubbing
+  const handleStartCoachReview = useCallback(() => {
+    if (!reviewReport) return;
+    setReviewOpen(false);
+    setCoachReviewActive(true);
+    clearReviewSubmodes();
+    if (reviewReport.moves.length > 0) {
+      const firstPly = reviewReport.moves[0].ply;
+      setViewPly(firstPly);
+      playReviewMoveSfx(firstPly);
+    } else {
+      setViewPly(0);
+    }
+  }, [reviewReport, clearReviewSubmodes, playReviewMoveSfx]);
+
+  const handleExitCoachReview = useCallback(() => {
+    coachVoice.stop();
+    setCoachReviewActive(false);
+    setReviewOpen(false);
+    clearReviewSubmodes();
+    setViewPly(null);
+  }, [clearReviewSubmodes]);
+
+  const currentReviewPly =
+    viewPly !== null
+      ? viewPly
+      : reviewReport && reviewReport.moves.length > 0
+      ? reviewReport.moves[reviewReport.moves.length - 1].ply
+      : 0;
+
+  const activeAnalyzedMove = useMemo(() => {
+    if (!reviewReport) return null;
+    return reviewReport.moves.find((m) => m.ply === currentReviewPly) ?? null;
+  }, [reviewReport, currentReviewPly]);
+
+  const handleUpdateCoachVoicePrefs = useCallback((partial: Partial<CoachVoicePrefs>) => {
+    setCoachVoicePrefs((prev) => {
+      const next: CoachVoicePrefs = { ...prev, ...partial };
+      saveCoachVoicePrefs(next);
+      if (partial.enabled === false) {
+        coachVoice.stop();
+      }
+      return next;
+    });
+  }, []);
+
+  const handleToggleCoachVoiceMute = useCallback(() => {
+    setCoachVoicePrefs((prev) => {
+      const next: CoachVoicePrefs = { ...prev, enabled: !prev.enabled };
+      saveCoachVoicePrefs(next);
+      if (!next.enabled) {
+        coachVoice.stop();
+      }
+      return next;
+    });
+  }, []);
+
+  const getCoachSpeechPayload = useCallback((): { text: string; tone: CoachSpeechTone } | null => {
+    if (!activeAnalyzedMove) {
+      return {
+        text: 'Starting position. Step forward to review every turning point.',
+        tone: 'neutral',
+      };
+    }
+    if (previewBestState) {
+      const bestLabel = activeAnalyzedMove.bestMoveSan ?? activeAnalyzedMove.bestMoveUci ?? 'the engine line';
+      return {
+        text: `Best move: ${bestLabel}.`,
+        tone: 'best',
+      };
+    }
+    if (retryState.status === 'awaiting') {
+      return {
+        text: `Try finding a stronger move than ${activeAnalyzedMove.san} on the board.`,
+        tone: 'retry',
+      };
+    }
+    if (retryState.status === 'success') {
+      return {
+        text: retryState.matchedBest
+          ? `Nice! ${retryState.playedSan ?? 'That'} was the best move.`
+          : `Nice! ${retryState.playedSan ?? 'That move'} is much stronger than ${activeAnalyzedMove.san}.`,
+        tone: 'success',
+      };
+    }
+    if (retryState.status === 'wrong') {
+      return {
+        text: 'Not quite, give it another shot or click Show Best.',
+        tone: 'retry',
+      };
+    }
+    const isMate = activeAnalyzedMove.san.endsWith('#');
+    return {
+      text: activeAnalyzedMove.coachExplanation,
+      tone: isMate ? 'checkmate' : activeAnalyzedMove.classification,
+    };
+  }, [activeAnalyzedMove, previewBestState, retryState]);
+
+  const handleReplayCoachSpeech = useCallback(() => {
+    const payload = getCoachSpeechPayload();
+    if (!payload) return;
+    const prefs = coachVoicePrefsRef.current;
+    coachVoice.speak(payload.text, {
+      tone: payload.tone,
+      rate: prefs.rate,
+      voiceURI: prefs.voiceURI,
+      debounceMs: 0,
+      delayMs: 0,
+    });
+  }, [getCoachSpeechPayload]);
+
+  // Auto-speak Coach commentary with rapid-scrub debounce (150ms) and post-SFX delay (120ms)
+  useEffect(() => {
+    if (!coachReviewActive || !coachVoicePrefs.enabled) {
+      coachVoice.stop();
+      return;
+    }
+    const payload = getCoachSpeechPayload();
+    if (!payload) return;
+
+    const isInstantReaction =
+      Boolean(previewBestState) ||
+      retryState.status === 'success' ||
+      retryState.status === 'wrong';
+
+    const prefs = coachVoicePrefsRef.current;
+    coachVoice.speak(payload.text, {
+      tone: payload.tone,
+      rate: prefs.rate,
+      voiceURI: prefs.voiceURI,
+      debounceMs: isInstantReaction ? 0 : 150,
+      delayMs: 120,
+    });
+  }, [
+    coachReviewActive,
+    coachVoicePrefs.enabled,
+    currentReviewPly,
+    previewBestState,
+    retryState.status,
+    retryState.playedSan,
+    retryState.matchedBest,
+    getCoachSpeechPayload,
+  ]);
+
+  // Show engine's recommended Best Move temporarily on the board
+  const handleShowBestMove = useCallback(() => {
+    if (!activeAnalyzedMove?.bestMoveCoords) return;
+    const snap = history.find((h) => h.ply === activeAnalyzedMove.ply);
+    if (!snap) return;
+
+    const coords = activeAnalyzedMove.bestMoveCoords;
+    const uci = activeAnalyzedMove.bestMoveUci;
+    const promoChar = uci && uci.length >= 5 ? (uci[4].toLowerCase() as PieceType) : undefined;
+    const legal = generateLegalMoves(snap.stateBefore, true);
+    const match = legal.find(
+      (m) =>
+        !m.skillId &&
+        m.fromRow === coords.fromRow &&
+        m.fromCol === coords.fromCol &&
+        m.toRow === coords.toRow &&
+        m.toCol === coords.toCol &&
+        (!promoChar || m.promotion === promoChar)
+    );
+    if (!match) return;
+
+    const applied = applyMove(snap.stateBefore, match);
+    setRetryBoardState(null);
+    setRetryState({ status: 'idle' });
+    setSelectedPieceId(null);
+    setPreviewBestState({
+      state: applied.state,
+      evalScore: activeAnalyzedMove.evalBefore,
+    });
+    if (applied.capturedPieces.length > 0) soundEngine.playCapture();
+    else soundEngine.playMove();
+  }, [activeAnalyzedMove, history]);
+
+  // Rewind 1 ply and let player try a better move on the board
+  const handleStartRetry = useCallback(() => {
+    if (!activeAnalyzedMove) return;
+    const snap = history.find((h) => h.ply === activeAnalyzedMove.ply);
+    if (!snap) return;
+
+    setPreviewBestState(null);
+    setSelectedPieceId(null);
+    setRetryBoardState(cloneState(snap.stateBefore));
+    setRetryState({ status: 'awaiting' });
+  }, [activeAnalyzedMove, history]);
+
+  // Jump straight to the next Brilliant, Great, Mistake, Miss, or Blunder
+  const handleJumpNextKeyMove = useCallback(() => {
+    if (!reviewReport || reviewReport.moves.length === 0) return;
+    const keyMoves = reviewReport.moves.filter((m) => m.isKeyMoment);
+    if (keyMoves.length === 0) return;
+    const next = keyMoves.find((m) => m.ply > currentReviewPly) ?? keyMoves[0];
+    handleSelectReviewPly(next.ply);
+  }, [reviewReport, currentReviewPly, handleSelectReviewPly]);
+
+  // Keyboard Left / Right arrow stepping during Game Review
+  useEffect(() => {
+    if ((!coachReviewActive && !reviewOpen) || !reviewReport || reviewReport.moves.length === 0) {
+      return;
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        handleSelectReviewPly(Math.max(0, currentReviewPly - 1));
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        handleSelectReviewPly(Math.min(reviewReport.moves.length, currentReviewPly + 1));
+      } else if (e.key === 'Escape' && (previewBestState || retryState.status !== 'idle')) {
+        e.preventDefault();
+        clearReviewSubmodes();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    coachReviewActive,
+    reviewOpen,
+    reviewReport,
+    currentReviewPly,
+    handleSelectReviewPly,
+    previewBestState,
+    retryState.status,
+    clearReviewSubmodes,
+  ]);
+
+  const isReviewVisualActive = (coachReviewActive || reviewOpen) && Boolean(reviewReport);
+
+  // Live EvalBar synced to analyzed move (or Show Best / Retry preview) while reviewing
+  const displayedEvalScore: EvalScore = useMemo(() => {
+    if (isReviewVisualActive && reviewReport) {
+      if (previewBestState) return previewBestState.evalScore;
+      if (retryState.evalScore) return retryState.evalScore;
+      if (retryState.status === 'awaiting' && activeAnalyzedMove) {
+        return activeAnalyzedMove.evalBefore;
+      }
+      if (activeAnalyzedMove) return activeAnalyzedMove.evalAfter;
+      if (currentReviewPly === 0 && reviewReport.moves.length > 0) {
+        return reviewReport.moves[0].evalBefore;
+      }
+    }
+    return evalScore;
+  }, [
+    isReviewVisualActive,
+    reviewReport,
+    previewBestState,
+    retryState.evalScore,
+    retryState.status,
+    activeAnalyzedMove,
+    currentReviewPly,
+    evalScore,
+  ]);
+
+  // On-board Move Quality badge + square tint overlay
+  const reviewMoveOverlay: BoardReviewOverlay | null = useMemo(() => {
+    if (!isReviewVisualActive) return null;
+    if (previewBestState && activeAnalyzedMove?.bestMoveCoords) {
+      return {
+        fromRow: activeAnalyzedMove.bestMoveCoords.fromRow,
+        fromCol: activeAnalyzedMove.bestMoveCoords.fromCol,
+        toRow: activeAnalyzedMove.bestMoveCoords.toRow,
+        toCol: activeAnalyzedMove.bestMoveCoords.toCol,
+        classification: 'best',
+        tooltip: `Best Move (${activeAnalyzedMove.bestMoveSan ?? activeAnalyzedMove.bestMoveUci})`,
+      };
+    }
+    if (retryState.status === 'success' && retryBoardState?.lastMove) {
+      return {
+        fromRow: retryBoardState.lastMove.fromRow,
+        fromCol: retryBoardState.lastMove.fromCol,
+        toRow: retryBoardState.lastMove.toRow,
+        toCol: retryBoardState.lastMove.toCol,
+        classification: retryState.matchedBest ? 'best' : 'excellent',
+        tooltip: retryState.matchedBest ? 'Best Move!' : 'Strong Move!',
+      };
+    }
+    if (retryState.status !== 'idle' || !activeAnalyzedMove) return null;
+    const meta = MOVE_CLASSIFICATION_META[activeAnalyzedMove.classification];
+    return {
+      fromRow: activeAnalyzedMove.fromRow,
+      fromCol: activeAnalyzedMove.fromCol,
+      toRow: activeAnalyzedMove.toRow,
+      toCol: activeAnalyzedMove.toCol,
+      classification: activeAnalyzedMove.classification,
+      tooltip: `${meta.label} (${activeAnalyzedMove.evalDeltaLabel})`,
+    };
+  }, [isReviewVisualActive, previewBestState, activeAnalyzedMove, retryState, retryBoardState]);
+
+  // Green engine Best Move arrow on Inaccuracy/Mistake/Miss/Blunder (or during Show Best)
   const reviewBestMoveArrow = useMemo(() => {
-    if (!reviewOpen || !reviewReport || viewPly === null) return null;
-    const analyzed = reviewReport.moves.find((m) => m.ply === viewPly);
-    if (!analyzed?.bestMoveUci || analyzed.bestMoveUci.length < 4) return null;
-    const from = algebraicToSquare(analyzed.bestMoveUci.slice(0, 2));
-    const to = algebraicToSquare(analyzed.bestMoveUci.slice(2, 4));
-    if (!from || !to) return null;
-    return { fromRow: from.row, fromCol: from.col, toRow: to.row, toCol: to.col };
-  }, [reviewOpen, reviewReport, viewPly]);
+    if (!isReviewVisualActive || !showBestMoveArrow || !activeAnalyzedMove?.bestMoveCoords) {
+      return null;
+    }
+    if (retryState.status === 'awaiting' || retryState.status === 'success') return null;
+    if (previewBestState) return activeAnalyzedMove.bestMoveCoords;
+    const meta = MOVE_CLASSIFICATION_META[activeAnalyzedMove.classification];
+    if (!meta.isError) return null;
+    if (activeAnalyzedMove.bestMoveUci === activeAnalyzedMove.uci) return null;
+    return activeAnalyzedMove.bestMoveCoords;
+  }, [isReviewVisualActive, showBestMoveArrow, activeAnalyzedMove, retryState.status, previewBestState]);
+
+  // Optional red tactical threat arrow when Coach detects a hanging piece on a blunder/mistake
+  const reviewThreatArrow = useMemo(() => {
+    if (
+      !isReviewVisualActive ||
+      !showBestMoveArrow ||
+      previewBestState ||
+      retryState.status !== 'idle' ||
+      !activeAnalyzedMove?.threatArrow
+    ) {
+      return null;
+    }
+    return activeAnalyzedMove.threatArrow;
+  }, [isReviewVisualActive, showBestMoveArrow, previewBestState, retryState.status, activeAnalyzedMove]);
 
   // Captured pieces lists for top/bottom PlayerBars
   const { capturedByWhite, capturedByBlack, material } = useMemo(() => {
@@ -1017,16 +3779,62 @@ export default function App() {
     };
   }, [history, viewPly, displayedState.pieces]);
 
-  const topColor: Color = flipped ? 'w' : 'b';
-  const bottomColor: Color = flipped ? 'b' : 'w';
+  const { topColor, bottomColor } = getBoardOrientationColors(flipped);
 
   const getPlayerMeta = (c: Color) => {
-    const isHuman = settings.vsHuman || c === settings.playerColor;
+    if (onlineMatch && myOnlineColor) {
+      const entry = onlineMatch.players[c];
+      const isMe = c === myOnlineColor;
+      return {
+        name: entry.displayName,
+        eloLabel: isMe ? 'You · Online' : ONLINE_MODE_BY_ID[onlineMatch.mode].shortName,
+        isAI: false,
+        avatarUrl: isMe ? (playerAvatar ?? entry.avatarUrl ?? null) : (entry.avatarUrl ?? null),
+        captured: c === 'w' ? capturedByWhite : capturedByBlack,
+        adv: c === 'w' ? Math.max(0, material.advantage) : Math.max(0, -material.advantage),
+        time: c === 'w' ? whiteTime : blackTime,
+      };
+    }
+    if (isPrivateRoomStaging && hostedRoom?.doc) {
+      const roomDoc = hostedRoom.doc;
+      const isMeHost = onlineProfile?.uid === roomDoc.hostUid;
+      const isHostSide = isMeHost && hostColorChoice === 'b' ? c === 'b' : c === 'w';
+      const isMe = isHostSide ? isMeHost : !isMeHost && Boolean(roomDoc.guestUid);
+      const roomAvatar = isHostSide
+        ? (roomDoc.hostAvatarUrl ?? null)
+        : (roomDoc.guestAvatarUrl ?? null);
+      return {
+        name: isHostSide
+          ? roomDoc.hostDisplayName
+          : roomDoc.guestDisplayName ?? 'Waiting for friend…',
+        eloLabel: isHostSide
+          ? 'Room Owner'
+          : roomDoc.guestUid
+          ? 'Joined Guest'
+          : `Room ${roomDoc.roomCode}`,
+        isAI: false,
+        avatarUrl: isMe ? (playerAvatar ?? roomAvatar) : roomAvatar,
+        captured: [],
+        adv: c === 'w' ? Math.max(0, material.advantage) : Math.max(0, -material.advantage),
+        time: roomDoc.timeControl > 0 ? roomDoc.timeControl : null,
+      };
+    }
+    const effectivePlayerColor = isEditorActive ? settings.playerColor : activeMatchConfig.playerColor;
+    const effectiveVsHuman = isEditorActive ? false : activeMatchConfig.vsHuman;
+    const isHuman = effectiveVsHuman || c === effectivePlayerColor;
+    const isLocalPlayerSlot = c === effectivePlayerColor;
     const engineName = isPureStockfish ? 'Stockfish 19' : 'Stockfish 19 Hybrid';
+    const humanDisplayName =
+      isLocalPlayerSlot && onlineProfile?.displayName
+        ? onlineProfile.displayName
+        : c === 'w'
+        ? 'Player (White)'
+        : 'Player (Black)';
     return {
-      name: isHuman ? (c === 'w' ? 'Player (White)' : 'Player (Black)') : engineName,
-      eloLabel: isHuman ? 'You' : settings.elo >= 3200 ? '3200 Max' : `${settings.elo}`,
+      name: isHuman ? humanDisplayName : engineName,
+      eloLabel: isHuman ? 'You' : settings.elo >= 3200 ? '3200 Elo' : `${settings.elo}`,
       isAI: !isHuman,
+      avatarUrl: isHuman && isLocalPlayerSlot ? playerAvatar : null,
       captured: c === 'w' ? capturedByWhite : capturedByBlack,
       adv: c === 'w' ? Math.max(0, material.advantage) : Math.max(0, -material.advantage),
       time: c === 'w' ? whiteTime : blackTime,
@@ -1042,6 +3850,7 @@ export default function App() {
   );
 
   const handlePassTurn = () => {
+    if (!canPassTurn) return;
     const passMove = allLegalMoves.find((m) => m.isPassTurn);
     if (passMove) commitMove(passMove, false);
   };
@@ -1051,22 +3860,97 @@ export default function App() {
     setMuted(next);
     soundEngine.setMuted(next);
     saveMuted(next);
+    if (!next) {
+      soundEngine.unlock();
+    } else {
+      coachVoice.stop();
+    }
   };
 
-  const engineBadgeText = isPureStockfish ? 'Stockfish 19' : 'Stockfish 19 Hybrid';
+  const handleTriggerPfpUpload = () => {
+    pfpFileInputRef.current?.click();
+  };
+
+  const syncAvatarToActiveOnlineSessions = useCallback(
+    (nextAvatar: string | null) => {
+      const profile = onlineProfileRef.current;
+      if (profile) {
+        updateUserAvatar(profile.uid, nextAvatar).catch(() => {});
+        setOnlineProfile((prev) => (prev ? { ...prev, avatarUrl: nextAvatar } : null));
+      }
+      const curRoom = hostedRoomRef.current;
+      if (curRoom?.doc && profile) {
+        const role =
+          curRoom.doc.hostUid === profile.uid
+            ? 'host'
+            : curRoom.doc.guestUid === profile.uid
+            ? 'guest'
+            : null;
+        if (role && (curRoom.doc.status === 'open' || curRoom.doc.status === 'ready')) {
+          updatePrivateRoomAvatar(curRoom.roomCode, role, nextAvatar).catch(() => {});
+        }
+      }
+      const curMatch = onlineMatchRef.current;
+      if (curMatch && profile) {
+        const color: Color | null =
+          curMatch.whiteUid === profile.uid
+            ? 'w'
+            : curMatch.blackUid === profile.uid
+            ? 'b'
+            : null;
+        if (color) {
+          updateMatchPlayerAvatar(curMatch.id, color, nextAvatar).catch(() => {});
+        }
+      }
+    },
+    []
+  );
+
+  const handlePfpFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const dataUrl = await resizeImageFileToAvatarDataUrl(file);
+      setPlayerAvatar(dataUrl);
+      savePlayerAvatar(dataUrl);
+      syncAvatarToActiveOnlineSessions(dataUrl);
+      flashNotice('Profile picture updated!');
+    } catch (err) {
+      flashNotice(err instanceof Error ? err.message : 'Unable to upload profile picture.');
+    }
+  };
+
+  const handleRemovePfp = () => {
+    setPlayerAvatar(null);
+    savePlayerAvatar(null);
+    syncAvatarToActiveOnlineSessions(null);
+    flashNotice('Profile picture reset to default.');
+  };
 
   return (
-    <div className="flex min-h-screen w-full flex-col bg-[#302e2b] text-[#f1f1f1] lg:h-screen lg:flex-row lg:overflow-hidden">
-      {/* Slim Chess.com-Style Left Navigation Rail */}
+    <>
+    <div
+      data-testid="app-viewport"
+      data-shaking={isShaking ? 'true' : 'false'}
+      className={`flex min-h-screen w-full flex-col overflow-x-hidden bg-[#302e2b] text-[#f1f1f1] lg:h-screen lg:flex-row lg:overflow-hidden ${
+        isShaking ? 'animate-screen-shake' : ''
+      }`}
+    >
+      {/* Slim Chess.com-Style Left Navigation Rail (Play Hover Flyout Only) */}
       <nav
         aria-label="Primary Navigation"
-        className="flex shrink-0 items-center justify-between border-b border-white/8 bg-[#262421] px-3 py-2 lg:w-[196px] lg:flex-col lg:items-stretch lg:border-r lg:border-b-0 lg:px-3 lg:py-4"
+        className="relative z-50 flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-white/8 bg-[#262421] px-3 py-2 lg:w-[196px] lg:flex-col lg:flex-nowrap lg:items-stretch lg:gap-0 lg:border-r lg:border-b-0 lg:px-3 lg:py-4"
       >
-        <div className="flex items-center gap-3 lg:flex-col lg:items-stretch lg:gap-4">
+        <div className="flex flex-wrap items-center gap-2 lg:flex-col lg:items-stretch lg:gap-4">
           {/* Custom SVG Brand Lockup */}
           <button
             type="button"
-            onClick={() => setActiveTab('play')}
+            onClick={() => {
+              if (coachReviewActive) handleExitCoachReview();
+              setActiveTab('new_game');
+              setNewGameSubTab('bot');
+            }}
             className="flex items-center gap-2 text-left focus:outline-none"
           >
             <svg viewBox="0 0 36 36" className="h-8 w-8 shrink-0" aria-hidden="true">
@@ -1082,58 +3966,380 @@ export default function App() {
                 Chess Requiem
               </div>
               <div className="text-[10px] font-semibold text-[#9e9b96] whitespace-nowrap">
-                {MODE_LABELS[settings.mode]}
+                {onlineMatch
+                  ? `Online · ${ONLINE_MODE_BY_ID[onlineMatch.mode].shortName}`
+                  : MODE_LABELS[activeMatchConfig.mode]}
               </div>
             </div>
           </button>
 
-          {/* Left Rail Quick Links */}
-          <div className="hidden flex-col gap-1 lg:flex">
-            {[
-              { id: 'play' as SideTabId, label: 'Play & Modes', icon: <Swords className="h-4 w-4" /> },
-              { id: 'editor' as SideTabId, label: 'Board Designer', icon: <LayoutGrid className="h-4 w-4" /> },
-              { id: 'skins' as SideTabId, label: 'Board Skins', icon: <Palette className="h-4 w-4" /> },
-              { id: 'codex' as SideTabId, label: 'Piece Codex', icon: <BookOpen className="h-4 w-4" /> },
-            ].map((item) => {
-              const active = activeTab === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => setActiveTab(item.id)}
-                  className={`flex items-center gap-2.5 rounded-[5px] px-2.5 py-2 text-xs font-bold whitespace-nowrap transition-colors ${
-                    active
-                      ? 'bg-[#383531] text-white'
-                      : 'text-[#b8b5b0] hover:bg-[#302e2b] hover:text-white'
-                  }`}
+          {/* Single Primary Play Trigger with Chess.com-style Hover Flyout + Donate me Button Below */}
+          <div className="flex items-center gap-1.5 lg:flex-col lg:items-stretch lg:gap-1.5">
+            <div
+              className="relative"
+              onMouseEnter={() => setPlayMenuOpen(true)}
+              onMouseLeave={() => setPlayMenuOpen(false)}
+            >
+              <button
+                type="button"
+                data-testid="nav-play"
+                aria-haspopup="menu"
+                aria-expanded={playMenuOpen}
+                onClick={() => setPlayMenuOpen((prev) => !prev)}
+                className={`flex w-full items-center justify-between gap-2.5 rounded-[5px] px-2.5 py-2.5 text-sm font-extrabold whitespace-nowrap transition-colors ${
+                  playMenuOpen || (!coachReviewActive && activeTab === 'new_game')
+                    ? 'bg-[#383531] text-white'
+                    : 'text-[#e7e5e2] hover:bg-[#302e2b] hover:text-white'
+                }`}
+              >
+                <span className="flex items-center gap-2.5">
+                  <Swords className="h-4 w-4 text-[#81b64c]" />
+                  <span>Play</span>
+                </span>
+                <ChevronRight className="hidden h-3.5 w-3.5 text-[#8b8884] lg:block" />
+              </button>
+
+              {playMenuOpen && (
+                <div
+                  role="menu"
+                  data-testid="play-hover-menu"
+                  className="absolute top-full left-0 z-50 pt-1.5 lg:top-0 lg:left-full lg:pt-0 lg:pl-1.5"
                 >
-                  <span className={active ? 'text-[#81b64c]' : 'text-[#8b8884]'}>{item.icon}</span>
-                  <span>{item.label}</span>
-                </button>
-              );
-            })}
+                  <div className="w-[224px] rounded-[7px] border border-white/10 bg-[#1f1d1a] p-2 shadow-2xl">
+                    <div className="space-y-0.5">
+                      <button
+                        type="button"
+                        role="menuitem"
+                        data-testid="play-menu-online"
+                        onClick={() => {
+                          setPlayMenuOpen(false);
+                          handleOpenOnlineTab();
+                        }}
+                        className={`flex w-full items-center justify-between gap-3 rounded-[5px] px-3 py-2.5 text-left text-xs font-bold transition-colors ${
+                          activeTab === 'new_game' && newGameSubTab === 'online'
+                            ? 'bg-[#302e2b] text-white'
+                            : 'text-[#e7e5e2] hover:bg-[#302e2b] hover:text-white'
+                        }`}
+                      >
+                        <span className="flex items-center gap-3">
+                          <Globe className="h-4 w-4 shrink-0 text-[#81b64c]" />
+                          <span>Online Play</span>
+                        </span>
+                        {activeTab === 'new_game' && newGameSubTab === 'online' && (
+                          <span className="h-1.5 w-1.5 rounded-full bg-[#81b64c]" />
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        data-testid="play-menu-bot"
+                        onClick={() => {
+                          setPlayMenuOpen(false);
+                          if (coachReviewActive) handleExitCoachReview();
+                          setActiveTab('new_game');
+                          setNewGameSubTab('bot');
+                        }}
+                        className={`flex w-full items-center justify-between gap-3 rounded-[5px] px-3 py-2.5 text-left text-xs font-bold transition-colors ${
+                          activeTab === 'new_game' && newGameSubTab === 'bot'
+                            ? 'bg-[#302e2b] text-white'
+                            : 'text-[#e7e5e2] hover:bg-[#302e2b] hover:text-white'
+                        }`}
+                      >
+                        <span className="flex items-center gap-3">
+                          <Bot className="h-4 w-4 shrink-0 text-sky-400" />
+                          <span>Bot Play</span>
+                        </span>
+                        {activeTab === 'new_game' && newGameSubTab === 'bot' && (
+                          <span className="h-1.5 w-1.5 rounded-full bg-[#81b64c]" />
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        data-testid="play-menu-custom"
+                        onClick={() => {
+                          setPlayMenuOpen(false);
+                          if (coachReviewActive) handleExitCoachReview();
+                          setActiveTab('new_game');
+                          setNewGameSubTab('editor');
+                        }}
+                        className={`flex w-full items-center justify-between gap-3 rounded-[5px] px-3 py-2.5 text-left text-xs font-bold transition-colors ${
+                          activeTab === 'new_game' && newGameSubTab === 'editor'
+                            ? 'bg-[#302e2b] text-white'
+                            : 'text-[#e7e5e2] hover:bg-[#302e2b] hover:text-white'
+                        }`}
+                      >
+                        <span className="flex items-center gap-3">
+                          <LayoutGrid className="h-4 w-4 shrink-0 text-amber-400" />
+                          <span>Custom</span>
+                        </span>
+                        {activeTab === 'new_game' && newGameSubTab === 'editor' && (
+                          <span className="h-1.5 w-1.5 rounded-full bg-[#81b64c]" />
+                        )}
+                      </button>
+                    </div>
+
+                    <div className="my-2 border-t border-white/10" />
+
+                    <div className="space-y-0.5">
+                      <button
+                        type="button"
+                        role="menuitem"
+                        data-testid="play-menu-statistics"
+                        onClick={() => {
+                          setPlayMenuOpen(false);
+                          setStatsModalOpen(true);
+                        }}
+                        className="flex w-full items-center gap-3 rounded-[5px] px-3 py-2.5 text-left text-xs font-bold text-[#e7e5e2] transition-colors hover:bg-[#302e2b] hover:text-white"
+                      >
+                        <BarChart3 className="h-4 w-4 shrink-0 text-amber-400" />
+                        <span>Statistics</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        data-testid="play-menu-history"
+                        onClick={() => {
+                          setPlayMenuOpen(false);
+                          if (coachReviewActive) handleExitCoachReview();
+                          setActiveTab('history');
+                          setHistorySubTab('past');
+                        }}
+                        className="flex w-full items-center gap-3 rounded-[5px] px-3 py-2.5 text-left text-xs font-bold text-[#e7e5e2] transition-colors hover:bg-[#302e2b] hover:text-white"
+                      >
+                        <History className="h-4 w-4 shrink-0 text-purple-300" />
+                        <span>Match History</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <button
+              type="button"
+              data-testid="nav-donate"
+              onClick={handleOpenDonateModal}
+              className="flex items-center gap-2 rounded-[5px] px-2 py-2 text-xs font-bold whitespace-nowrap text-[#e7e5e2] transition-colors hover:bg-[#302e2b] hover:text-white lg:gap-2.5 lg:px-2.5 lg:text-sm"
+            >
+              <Heart className="h-4 w-4 shrink-0 text-rose-400" />
+              <span>Donate me</span>
+            </button>
           </div>
         </div>
 
-        {/* Bottom Rail: Engine Status Badge + Audio Toggle */}
+        {/* Bottom Rail: Global Online Presence + Player Profile Badge (with PFP Upload) + Audio Toggle */}
         <div className="flex items-center gap-2 lg:flex-col lg:items-stretch lg:gap-2">
-          <div
-            data-testid="engine-status-badge"
-            className="flex items-center gap-2 rounded-[5px] border border-white/8 bg-[#211f1c] px-2.5 py-2 text-[11px]"
+          <button
+            type="button"
+            data-testid="global-online-badge"
+            onClick={handleOpenOnlineTab}
+            title={
+              globalOnlineCount !== null
+                ? `${globalOnlineCount} ${globalOnlineCount === 1 ? 'player' : 'players'} online across Chess Requiem right now`
+                : 'Connect to Online Play to see live players online'
+            }
+            className="flex items-center gap-2 rounded-[5px] border border-emerald-400/20 bg-[#211f1c] px-2.5 py-1.5 text-left text-[11px] transition-colors hover:border-emerald-400/40 hover:bg-[#2a2824]"
           >
-            <Cpu className="h-3.5 w-3.5 shrink-0 text-[#81b64c]" />
+            <span className="relative flex h-2.5 w-2.5 shrink-0">
+              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+              <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-emerald-400" />
+            </span>
             <div className="min-w-0 leading-tight">
-              <div className="truncate font-bold text-[#e7e5e2]">{engineBadgeText}</div>
-              <div className="text-[10px] text-[#9e9b96]">
-                {engineHealth === 'loading'
-                  ? 'Loading WASM…'
-                  : engineHealth === 'restarting'
-                  ? 'Recovering…'
-                  : engineHealth === 'ready'
-                  ? 'Engine Ready'
-                  : 'Variant Engine'}
+              <div className="truncate font-bold text-[#e7e5e2]">
+                {globalOnlineCount !== null
+                  ? `${globalOnlineCount} Online`
+                  : 'Online Live'}
+              </div>
+              <div className="hidden truncate text-[10px] text-emerald-300/85 lg:block">
+                {globalOnlineCount !== null
+                  ? `${globalOnlineCount === 1 ? '1 player' : `${globalOnlineCount} players`} in game`
+                  : 'Click to connect'}
               </div>
             </div>
+          </button>
+
+          {/* Hidden file input for Player PFP upload */}
+          <input
+            ref={pfpFileInputRef}
+            type="file"
+            accept="image/*"
+            data-testid="pfp-file-input"
+            onChange={handlePfpFileChange}
+            className="hidden"
+          />
+
+          {/* Player Profile Badge with 1-Click PFP Upload & Profile Popover */}
+          <div className="relative">
+            <div
+              data-testid="player-profile-badge"
+              className="group flex items-center justify-between gap-2 rounded-[5px] border border-white/10 bg-[#211f1c] px-2 py-1.5 text-[11px] transition-colors hover:border-[#81b64c]/45 hover:bg-[#2a2824]"
+            >
+              <button
+                type="button"
+                onClick={() => setProfileMenuOpen((prev) => !prev)}
+                className="flex min-w-0 flex-1 items-center gap-2 text-left focus:outline-none"
+                title="View profile & change profile picture"
+              >
+                <div className="relative flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-[6px] border border-white/15 bg-[#383531] text-[#e7e5e2]">
+                  {playerAvatar ? (
+                    <img
+                      src={playerAvatar}
+                      alt={onlineProfile?.displayName ?? 'Player'}
+                      draggable={false}
+                      className="h-full w-full object-cover select-none"
+                    />
+                  ) : (
+                    <User className="h-4 w-4 text-[#b8b5b0]" />
+                  )}
+                </div>
+                <div className="min-w-0 leading-tight">
+                  <div className="flex items-center gap-1">
+                    <span className="truncate font-bold text-[#f1f1f1]">
+                      {onlineProfile?.displayName ?? 'Player'}
+                    </span>
+                    {isAdminUsername(onlineProfile?.displayName) && <AdminTagBadge />}
+                  </div>
+                  <div className="hidden truncate text-[10px] text-[#9e9b96] lg:block">
+                    {playerAvatar ? 'Custom PFP · Edit' : 'Upload PFP'}
+                  </div>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                data-testid="quick-upload-pfp-btn"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleTriggerPfpUpload();
+                }}
+                title="Upload Profile Picture"
+                aria-label="Upload Profile Picture"
+                className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[4px] bg-[#302e2b] text-[#b8b5b0] transition-colors hover:bg-[#81b64c] hover:text-white"
+              >
+                <Camera className="h-3.5 w-3.5" />
+              </button>
+            </div>
+
+            {profileMenuOpen && (
+              <div
+                data-testid="player-profile-popover"
+                className="absolute right-0 bottom-full z-50 mb-2 w-[240px] rounded-[8px] border border-white/15 bg-[#1f1d1a] p-3 shadow-2xl lg:bottom-0 lg:left-full lg:mb-0 lg:ml-2"
+              >
+                <div className="flex items-center justify-between border-b border-white/10 pb-2.5">
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-[7px] border border-white/15 bg-[#383531]">
+                      {playerAvatar ? (
+                        <img
+                          src={playerAvatar}
+                          alt={onlineProfile?.displayName ?? 'Player'}
+                          className="h-full w-full object-cover"
+                        />
+                      ) : (
+                        <User className="h-5 w-5 text-[#b8b5b0]" />
+                      )}
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span className="truncate text-xs font-extrabold text-white">
+                          {onlineProfile?.displayName ?? 'Guest Player'}
+                        </span>
+                        {isAdminUsername(onlineProfile?.displayName) && <AdminTagBadge />}
+                      </div>
+                      <div className="text-[10px] font-medium text-[#9e9b96]">
+                        {onlineProfile ? `@${onlineProfile.normalizedName}` : 'Google login required for online'}
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    aria-label="Close profile menu"
+                    onClick={() => setProfileMenuOpen(false)}
+                    className="rounded p-1 text-[#9e9b96] hover:bg-white/10 hover:text-white"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+
+                <div className="mt-2.5 space-y-1.5">
+                  <button
+                    type="button"
+                    data-testid="upload-pfp-btn"
+                    onClick={() => {
+                      handleTriggerPfpUpload();
+                      setProfileMenuOpen(false);
+                    }}
+                    className="btn-chess-green flex w-full items-center justify-center gap-2 rounded-[5px] py-2 text-xs font-extrabold"
+                  >
+                    <Upload className="h-3.5 w-3.5" />
+                    <span>{playerAvatar ? 'Change PFP' : 'Upload PFP'}</span>
+                  </button>
+
+                  {playerAvatar && (
+                    <button
+                      type="button"
+                      data-testid="remove-pfp-btn"
+                      onClick={() => {
+                        handleRemovePfp();
+                        setProfileMenuOpen(false);
+                      }}
+                      className="flex w-full items-center justify-center gap-2 rounded-[5px] border border-white/10 bg-[#2a2723] py-1.5 text-xs font-bold text-red-300 transition-colors hover:bg-red-500/15 hover:text-red-200"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      <span>Remove PFP</span>
+                    </button>
+                  )}
+
+                  {!onlineProfile ? (
+                    <button
+                      type="button"
+                      data-testid="profile-google-signin-btn"
+                      onClick={() => {
+                        setProfileMenuOpen(false);
+                        setAccountModalOpen(true);
+                      }}
+                      className="btn-chess-dark flex w-full items-center justify-center gap-2 rounded-[5px] py-1.5 text-xs font-bold"
+                    >
+                      <User className="h-3.5 w-3.5 text-[#81b64c]" />
+                      <span>Sign in with Google</span>
+                    </button>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setProfileMenuOpen(false);
+                          setStatsModalOpen(true);
+                        }}
+                        className="btn-chess-dark flex w-full items-center justify-center gap-2 rounded-[5px] py-1.5 text-xs font-bold"
+                      >
+                        <BarChart3 className="h-3.5 w-3.5 text-amber-400" />
+                        <span>View Statistics</span>
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="profile-signout-btn"
+                        disabled={isOnlineMatch}
+                        onClick={async () => {
+                          setProfileMenuOpen(false);
+                          await handleCancelQuickMatch();
+                          await signOutOnlineAccount();
+                          setOnlineProfile(null);
+                          flashNotice('Signed out of Google account.');
+                        }}
+                        className="flex w-full items-center justify-center gap-2 rounded-[5px] border border-white/10 bg-[#2a2723] py-1.5 text-xs font-bold text-[#d6d3cd] transition-colors hover:bg-[#383531] hover:text-white disabled:opacity-45"
+                      >
+                        <LogOut className="h-3.5 w-3.5 text-[#9e9b96]" />
+                        <span>Sign Out</span>
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
 
           <button
@@ -1148,8 +4354,8 @@ export default function App() {
         </div>
       </nav>
 
-      {/* Main Chess.com Workspace: Eval Bar + Board Column + Right Tabbed Panel */}
-      <main className="flex flex-1 flex-col items-center justify-center gap-4 p-3 sm:p-4 lg:flex-row lg:items-stretch lg:justify-center lg:gap-5 lg:overflow-hidden">
+      {/* Main Chess.com Workspace: Eval Bar + Board Column + Options Gear + Right 4-Tab Panel */}
+      <main className="flex flex-1 flex-col items-center justify-center gap-3 p-3 sm:p-4 lg:flex-row lg:items-stretch lg:justify-center lg:gap-3 lg:overflow-hidden">
         {/* Left + Center: EvalBar & ChessBoard Column */}
         <div className="flex w-full max-w-[660px] flex-col justify-center lg:h-full lg:w-auto lg:max-w-none">
           {/* Transient Notice Toast */}
@@ -1169,48 +4375,140 @@ export default function App() {
 
           {/* Responsive Board Container Sizing */}
           <div className="flex flex-col items-center">
-            {/* Top Player Bar aligned over the board (offset by eval bar width + gap) */}
+            {/* Top Player Bar aligned over the board (offset by optional left codex slot + eval bar width) */}
             <div className="flex w-full items-center gap-2.5">
+              {hasSpecialPieces && (
+                <div
+                  className="hidden shrink-0 lg:block lg:w-[220px] xl:w-[248px]"
+                  aria-hidden="true"
+                />
+              )}
               <div className="w-7 shrink-0" aria-hidden="true" />
-              <div className="w-[min(88vw,calc(100vh-175px),680px)]">
+              <div className={boardWidthClass}>
                 <PlayerBar
                   name={topMeta.name}
                   eloLabel={topMeta.eloLabel}
                   color={topColor}
                   isAI={topMeta.isAI}
-                  isActiveTurn={gameState.status === 'playing' && gameState.turn === topColor && !isEditorActive}
+                  avatarUrl={topMeta.avatarUrl}
+                  isActiveTurn={
+                    gameState.status === 'playing' &&
+                    gameState.turn === topColor &&
+                    !isEditorActive &&
+                    !isPrivateRoomStaging
+                  }
                   timeSeconds={topMeta.time}
                   capturedByThisPlayer={topMeta.captured}
                   materialAdvantage={topMeta.adv}
                   pieceSkin={pieceSkin}
                   thinking={aiThinking && gameState.turn === topColor}
+                  clockPaused={isOnlineMatch && onlineClockPaused}
                 />
               </div>
             </div>
 
-            {/* EvalBar + Square Interactive Chessboard (exact height lock) */}
+            {/* [Piece Codex Card] + EvalBar + Square Interactive Chessboard (exact height lock) */}
             <div className="flex items-stretch justify-center gap-2.5">
-              <EvalBar evalScore={evalScore} flipped={flipped} />
+              {hasSpecialPieces && (
+                <div className="hidden shrink-0 flex-col justify-start lg:flex lg:w-[220px] xl:w-[248px]">
+                  {codexPiece && (
+                    <PieceCodexCard
+                      piece={codexPiece}
+                      pieceSkin={pieceSkin}
+                      activeSkillId={
+                        activeSkill && codexPiece.id === activeSkill.piece.id
+                          ? activeSkill.skillId
+                          : null
+                      }
+                      state={displayedState}
+                      requireMovedForAnimeSkills={isOnlineMatch}
+                    />
+                  )}
+                </div>
+              )}
 
-              <div className="relative w-[min(88vw,calc(100vh-175px),680px)]">
+              <EvalBar evalScore={displayedEvalScore} flipped={flipped} />
+
+              <div className={`relative ${boardWidthClass}`}>
                 <ChessBoard
                   state={displayedState}
                   dyingPieces={isViewingLive ? dyingPieces : []}
                   boardSkin={boardSkin}
                   pieceSkin={pieceSkin}
                   flipped={flipped}
-                  selectedPieceId={isViewingLive ? selectedPieceId : null}
+                  selectedPieceId={isViewingLive || isRetryInputActive ? selectedPieceId : null}
                   legalMovesForSelected={legalMovesForSelected}
+                  blockedCapturesForSelected={blockedCapturesForSelected}
+                  knockbackImpactSquare={isViewingLive ? knockbackImpactSquare : null}
                   activeSkill={isViewingLive ? activeSkill : null}
                   vfxList={vfxList}
                   bestMoveArrow={reviewBestMoveArrow}
-                  interactive={isEditorActive || canHumanInteract}
-                  editorMode={isEditorActive}
+                  threatArrow={reviewThreatArrow}
+                  reviewMoveOverlay={reviewMoveOverlay}
+                  showReviewBadge={showBadgesOnBoard}
+                  interactive={isEditorActive || isPrivateRoomHostCustomizing || canHumanInteract}
+                  editorMode={isEditorActive || isPrivateRoomHostCustomizing}
+                  timeStopVisualDelayed={zaWarudoAudioPending}
+                  piecePositionOverrides={isViewingLive ? piecePositionOverrides : undefined}
+                  tremblingPieceIds={isViewingLive ? tremblingPieceIds : undefined}
+                  flingingPieceIds={isViewingLive ? flingingPieceIds : undefined}
                   onSquareClick={handleSquareClick}
                   onPieceDragDrop={handlePieceDragDrop}
                   onSkillConfirmSquare={handleSkillConfirmSquare}
                   onEditorRightClick={handleEditorRightClick}
                 />
+
+                {/* Rejected Anime Capture / Knockback Reason Popup */}
+                {rejectedCapturePopup && (
+                  <div
+                    data-testid="capture-rejected-popup"
+                    role="alert"
+                    className="pointer-events-auto absolute top-3 left-1/2 z-50 w-[92%] max-w-[390px] -translate-x-1/2 rounded-[8px] border border-white/20 bg-[#1c1a17]/95 p-3 shadow-[0_14px_38px_rgba(0,0,0,0.75)] backdrop-blur-md"
+                  >
+                    <div className="flex items-start gap-3">
+                      {rejectedCapturePopup.targetPiece && (
+                        <div className="h-11 w-11 shrink-0 rounded-[6px] border border-white/10 bg-[#2a2723] p-1">
+                          <ChessPieceSvg
+                            piece={rejectedCapturePopup.targetPiece}
+                            skin={pieceSkin}
+                          />
+                        </div>
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span
+                            className={`text-[11px] font-extrabold tracking-wider uppercase ${
+                              rejectedCapturePopup.heroId === 'gojo'
+                                ? 'text-sky-400'
+                                : rejectedCapturePopup.heroId === 'saitama'
+                                ? 'text-amber-400'
+                                : 'text-red-400'
+                            }`}
+                          >
+                            Capture Knocked Back · {rejectedCapturePopup.title}
+                          </span>
+                          <button
+                            type="button"
+                            aria-label="Dismiss popup"
+                            onClick={() => setRejectedCapturePopup(null)}
+                            className="rounded p-0.5 text-[#9e9b96] hover:bg-white/10 hover:text-white"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                        <p
+                          data-testid="capture-rejected-reason"
+                          className="mt-1 text-xs font-bold leading-snug text-white"
+                        >
+                          &ldquo;{rejectedCapturePopup.reason}&rdquo;
+                        </p>
+                        <div className="mt-1 text-[10px] font-semibold text-[#9e9b96]">
+                          Knocked back to original square · Does not count as a move
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                )}
 
                 {/* Pawn Promotion Picker Overlay */}
                 {pendingPromotion && (
@@ -1249,7 +4547,10 @@ export default function App() {
                 )}
 
                 {/* Game Over Outcome Modal Overlay */}
-                {gameOverModalOpen && gameState.status !== 'playing' && !isEditorActive && (
+                {gameOverModalOpen &&
+                  gameState.status !== 'playing' &&
+                  !isEditorActive &&
+                  !isPrivateRoomStaging && (
                   <div
                     data-testid="game-over-modal"
                     className="absolute inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
@@ -1258,10 +4559,18 @@ export default function App() {
                       <div className="text-lg font-extrabold text-white">
                         {gameState.winner === 'draw'
                           ? 'Draw'
+                          : onlineMatch
+                          ? `${onlineMatch.players[gameState.winner as Color].displayName} Won!`
                           : `${gameState.winner === 'w' ? 'White' : 'Black'} Won!`}
                       </div>
-                      <div className="mt-1 text-xs font-medium capitalize text-[#b8b5b0]">
-                        by {gameState.status.replace('_', ' ')} · {history.length} moves
+                      <div
+                        data-testid="game-over-summary"
+                        className="mt-1 text-xs font-medium capitalize text-[#b8b5b0]"
+                      >
+                        {(() => {
+                          const totalMoves = getMatchMoveCount(history);
+                          return `by ${gameState.status.replace('_', ' ')} · ${totalMoves} ${totalMoves === 1 ? 'move' : 'moves'}`;
+                        })()}
                       </div>
 
                       <div className="mt-4 space-y-2">
@@ -1276,11 +4585,26 @@ export default function App() {
                         <div className="grid grid-cols-2 gap-2">
                           <button
                             type="button"
-                            onClick={() => startMode(settings.mode)}
-                            className="btn-chess-dark flex items-center justify-center gap-1.5 rounded-[6px] py-2 text-xs font-bold"
+                            disabled={
+                              Boolean(onlineMatch && myOnlineColor && onlineMatch.rematchOffers[myOnlineColor])
+                            }
+                            onClick={() => {
+                              if (isOnlineMatch) {
+                                handleRequestRematchOnline();
+                              } else {
+                                startMode(activeMatchConfig.mode, {
+                                  playerColor: activeMatchConfig.playerColor,
+                                  vsHuman: activeMatchConfig.vsHuman,
+                                  timeControlSeconds: activeMatchConfig.timeControlSeconds,
+                                });
+                              }
+                            }}
+                            className="btn-chess-dark flex items-center justify-center gap-1.5 rounded-[6px] py-2 text-xs font-bold disabled:opacity-55"
                           >
                             <RotateCcw className="h-3.5 w-3.5" />
-                            Rematch
+                            {onlineMatch && myOnlineColor && onlineMatch.rematchOffers[myOnlineColor]
+                              ? 'Requested…'
+                              : 'Rematch'}
                           </button>
                           <button
                             type="button"
@@ -1299,99 +4623,384 @@ export default function App() {
 
             {/* Bottom Player Bar + Active Skill Bar aligned directly beneath the board */}
             <div className="flex w-full items-start gap-2.5">
+              {hasSpecialPieces && (
+                <div
+                  className="hidden shrink-0 lg:block lg:w-[220px] xl:w-[248px]"
+                  aria-hidden="true"
+                />
+              )}
               <div className="w-7 shrink-0" aria-hidden="true" />
-              <div className="w-[min(88vw,calc(100vh-175px),680px)]">
+              <div className={boardWidthClass}>
                 <PlayerBar
                   name={bottomMeta.name}
                   eloLabel={bottomMeta.eloLabel}
                   color={bottomColor}
                   isAI={bottomMeta.isAI}
-                  isActiveTurn={gameState.status === 'playing' && gameState.turn === bottomColor && !isEditorActive}
+                  avatarUrl={bottomMeta.avatarUrl}
+                  isActiveTurn={
+                    gameState.status === 'playing' &&
+                    gameState.turn === bottomColor &&
+                    !isEditorActive &&
+                    !isPrivateRoomStaging
+                  }
                   timeSeconds={bottomMeta.time}
                   capturedByThisPlayer={bottomMeta.captured}
                   materialAdvantage={bottomMeta.adv}
                   pieceSkin={pieceSkin}
                   thinking={aiThinking && gameState.turn === bottomColor}
+                  clockPaused={isOnlineMatch && onlineClockPaused}
                 />
 
-                {!isEditorActive && (
+                {!isEditorActive && !isPrivateRoomStaging && !coachReviewActive && (
                   <SkillBar
                     state={gameState}
                     selectedPiece={selectedPiece}
                     activeSkill={activeSkill}
                     canRewind={history.length >= 1}
                     canPassTurn={canPassTurn}
+                    disabled={isAbilityAnimating}
+                    requireMovedForAnimeSkills={isOnlineMatch}
                     onSelectSkill={handleSelectSkill}
                     onCancelSkill={() => setActiveSkill(null)}
                     onPassTurn={handlePassTurn}
                   />
+                )}
+
+                {/* Compact Codex Card fallback on narrow screens (< lg) */}
+                {codexPiece && (
+                  <div className="mt-2.5 lg:hidden">
+                    <PieceCodexCard
+                      piece={codexPiece}
+                      pieceSkin={pieceSkin}
+                      activeSkillId={
+                        activeSkill && codexPiece.id === activeSkill.piece.id
+                          ? activeSkill.skillId
+                          : null
+                      }
+                      state={displayedState}
+                      requireMovedForAnimeSkills={isOnlineMatch}
+                    />
+                  </div>
                 )}
               </div>
             </div>
           </div>
         </div>
 
-        {/* Right Chess.com-Style Tabbed Panel */}
+        {/* Small Board Options / Skins Gear Button between the board and the right panel */}
+        <div className="flex w-full max-w-[660px] shrink-0 items-center justify-end lg:w-auto lg:max-w-none lg:flex-col lg:justify-start lg:pt-1">
+          <button
+            type="button"
+            data-testid="board-options-btn"
+            onClick={() => setBoardOptionsOpen(true)}
+            title="Board Skins & Options"
+            aria-label="Board Skins & Options"
+            className="flex h-8 w-8 items-center justify-center rounded-[5px] text-[#9e9b96] transition-colors hover:bg-[#3c3935] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#81b64c]"
+          >
+            <Settings className="h-[18px] w-[18px]" />
+          </button>
+        </div>
+
+        {/* Right Chess.com-Style 4-Tab Panel OR Docked Coach Review Panel */}
         <div className="w-full max-w-[660px] shrink-0 lg:h-full lg:w-auto">
-          <SidePanel
-            activeTab={activeTab}
-            onSelectTab={(tab) => {
-              if (tab === 'editor' && activeTab !== 'editor') {
-                setEditorState(cloneState(gameState));
-                setEditorTurn(gameState.turn);
+          {coachReviewActive && reviewReport ? (
+            <CoachReviewPanel
+              report={reviewReport}
+              selectedPly={currentReviewPly}
+              previewingBest={Boolean(previewBestState)}
+              previewEvalLabel={
+                previewBestState ? formatEvalLabel(previewBestState.evalScore) : undefined
               }
-              setActiveTab(tab);
-            }}
-            settings={settings}
-            onUpdateSettings={handleUpdateSettings}
-            onStartMode={startMode}
-            state={gameState}
-            history={history}
-            viewPly={viewPly}
-            onSelectViewPly={setViewPly}
-            onFlipBoard={() => setFlipped((f) => !f)}
-            onUndo={handleUndo}
-            onResign={handleResign}
-            onOpenReview={handleOpenGameReview}
-            boardSkin={boardSkin}
-            pieceSkin={pieceSkin}
-            onSelectBoardSkin={(s) => {
-              setBoardSkin(s);
-              saveBoardSkin(s);
-            }}
-            onSelectPieceSkin={(s) => {
-              setPieceSkin(s);
-              savePieceSkin(s);
-            }}
-            editorBrush={editorBrush}
-            onSelectEditorBrush={setEditorBrush}
-            editorTurn={editorTurn}
-            onChangeEditorTurn={setEditorTurn}
-            presets={presets}
-            onClearBoard={handleClearEditor}
-            onDefaultSetup={handleDefaultEditor}
-            onMirrorArmy={handleMirrorEditor}
-            onPlayCustomPosition={handlePlayCustomPosition}
-            onSavePreset={handleSavePreset}
-            onLoadPreset={handleLoadPreset}
-            onDeletePreset={handleDeletePreset}
-          />
+              retryState={retryState}
+              showBadgesOnBoard={showBadgesOnBoard}
+              showBestMoveArrow={showBestMoveArrow}
+              voicePrefs={coachVoicePrefs}
+              availableVoices={availableVoices}
+              voiceSupported={voiceSupported}
+              isSpeaking={coachSpeaking}
+              onUpdateVoicePrefs={handleUpdateCoachVoicePrefs}
+              onToggleVoiceMute={handleToggleCoachVoiceMute}
+              onReplayCoachSpeech={handleReplayCoachSpeech}
+              onToggleBadges={() => setShowBadgesOnBoard((v) => !v)}
+              onToggleBestArrow={() => setShowBestMoveArrow((v) => !v)}
+              onSelectPly={handleSelectReviewPly}
+              onShowBest={handleShowBestMove}
+              onBackToGame={clearReviewSubmodes}
+              onStartRetry={handleStartRetry}
+              onJumpNextKeyMove={handleJumpNextKeyMove}
+              onOpenSummary={() => setReviewOpen(true)}
+              onExitReview={handleExitCoachReview}
+            />
+          ) : (
+            <SidePanel
+              activeTab={activeTab}
+              onSelectTab={(tab) => setActiveTab(tab)}
+              newGameSubTab={newGameSubTab}
+              onSelectNewGameSubTab={(sub) => {
+                if (sub === 'online') {
+                  handleOpenOnlineTab();
+                  return;
+                }
+                setNewGameSubTab(sub);
+              }}
+              historySubTab={historySubTab}
+              onSelectHistorySubTab={setHistorySubTab}
+              settings={settings}
+              onUpdateSettings={handleUpdateSettings}
+              onStartMode={startMode}
+              state={gameState}
+              history={history}
+              pastMatches={pastMatches}
+              onClearPastMatches={() => {
+                setPastMatches([]);
+                saveMatchHistory([]);
+                flashNotice('Match history cleared.');
+              }}
+              onOpenStatistics={() => setStatsModalOpen(true)}
+              onOpenBoardOptions={() => setBoardOptionsOpen(true)}
+              viewPly={viewPly}
+              onSelectViewPly={setViewPly}
+              onFlipBoard={() => setFlipped((f) => !f)}
+              onUndo={handleUndo}
+              onResign={handleResign}
+              onOpenReview={handleOpenGameReview}
+              pieceSkin={pieceSkin}
+              editorBrush={editorBrush}
+              onSelectEditorBrush={setEditorBrush}
+              editorTurn={editorTurn}
+              onChangeEditorTurn={setEditorTurn}
+              presets={presets}
+              onClearBoard={handleClearEditor}
+              onDefaultSetup={handleDefaultEditor}
+              onMirrorArmy={handleMirrorEditor}
+              onPlayCustomPosition={handlePlayCustomPosition}
+              onSavePreset={handleSavePreset}
+              onLoadPreset={handleLoadPreset}
+              onDeletePreset={handleDeletePreset}
+              isOnlineMatch={isOnlineMatch}
+              pendingFriendRequestCount={onlineProfile ? incomingFriendRequests.length : 0}
+              onRequestOnlineRematch={handleRequestRematchOnline}
+              liveChatContent={
+                isOnlineMatch && onlineMatch ? (
+                  <OnlineChatBar
+                    channelLabel="Online Match Chat"
+                    messages={matchChatMessages}
+                    myUid={onlineProfile?.uid ?? null}
+                    onSendMessage={handleSendMatchChat}
+                    compact
+                  />
+                ) : hostedRoom ? (
+                  <OnlineChatBar
+                    channelLabel={`Custom Room (${hostedRoom.roomCode}) Chat`}
+                    messages={roomChatMessages}
+                    myUid={onlineProfile?.uid ?? null}
+                    onSendMessage={handleSendRoomChat}
+                    compact
+                  />
+                ) : null
+              }
+              onlineTabContent={
+                <OnlineLobbyPanel
+                  profile={onlineProfile}
+                  globalOnlineCount={globalOnlineCount}
+                  pieceSkin={pieceSkin}
+                  friendUids={friendUidSet}
+                  outgoingRequestUids={outgoingRequestUidSet}
+                  incomingRequests={incomingFriendRequests}
+                  onSendFriendRequest={async (target) => {
+                    if (!onlineProfile) {
+                      setAccountModalOpen(true);
+                      return;
+                    }
+                    const res = await sendFriendRequestByProfile(onlineProfile, target);
+                    flashNotice(
+                      res.outcome === 'accepted_incoming'
+                        ? `You and ${res.targetDisplayName} are now friends!`
+                        : res.outcome === 'sent'
+                        ? `Friend request sent to ${res.targetDisplayName}!`
+                        : `${res.targetDisplayName} request already pending.`
+                    );
+                  }}
+                  onAcceptFriendRequest={async (req) => {
+                    if (!onlineProfile) return;
+                    await acceptFriendRequest(onlineProfile.uid, req);
+                    flashNotice(`Accepted ${req.fromDisplayName}'s friend request!`);
+                  }}
+                  onOpenAccountModal={() => setAccountModalOpen(true)}
+                  selectedMode={onlineMode}
+                  onSelectMode={handleSelectOnlineMode}
+                  selectedTimeControl={onlineTimeControl}
+                  onSelectTimeControl={setOnlineTimeControl}
+                  queueCounts={queueCounts}
+                  isSearching={isSearchingOnline}
+                  searchSecondsLeft={searchSecondsLeft}
+                  aiFallbackEnabled={aiFallbackEnabled}
+                  onToggleAiFallback={setAiFallbackEnabled}
+                  onStartQuickMatch={handleStartQuickMatch}
+                  onCancelQuickMatch={handleCancelQuickMatch}
+                  hostedRoom={hostedRoom}
+                  roomBrush={roomBrush}
+                  onSelectRoomBrush={setRoomBrush}
+                  onRoomChangeTurn={handleRoomChangeTurn}
+                  onRoomClearBoard={handleRoomClearBoard}
+                  onRoomDefaultSetup={handleRoomDefaultSetup}
+                  onRoomMirrorArmy={handleRoomMirrorArmy}
+                  onCreatePrivateRoom={handleCreatePrivateRoom}
+                  onCancelPrivateRoom={handleCancelPrivateRoom}
+                  onLeavePrivateRoomGuest={handleLeavePrivateRoomGuest}
+                  hostColorChoice={hostColorChoice}
+                  onChangeHostColorChoice={setHostColorChoice}
+                  onStartPrivateRoomMatch={handleStartPrivateRoomMatch}
+                  onJoinPrivateRoom={handleJoinPrivateRoom}
+                  roomChatMessages={roomChatMessages}
+                  onSendRoomChat={handleSendRoomChat}
+                  activeMatch={onlineMatch}
+                  myOnlineColor={myOnlineColor}
+                  matchChatMessages={matchChatMessages}
+                  onSendMatchChat={handleSendMatchChat}
+                  onOfferDraw={handleOfferDrawOnline}
+                  onAcceptDraw={handleAcceptDrawOnline}
+                  onDeclineDraw={handleDeclineOrCancelDrawOnline}
+                  onResignOnline={handleResignOnline}
+                  onRequestRematch={handleRequestRematchOnline}
+                  onLeaveOnlineMatch={leaveOnlineMatch}
+                  lobbyError={onlineLobbyError}
+                  onClearLobbyError={() => setOnlineLobbyError(null)}
+                />
+              }
+              playersTabContent={
+                <ChessPlayersPanel
+                  profile={onlineProfile}
+                  friends={friends}
+                  incomingRequests={incomingFriendRequests}
+                  outgoingRequests={outgoingFriendRequests}
+                  allPlayers={publicPlayers}
+                  onlineUids={onlineUids}
+                  globalOnlineCount={globalOnlineCount}
+                  onOpenAccountModal={() => setAccountModalOpen(true)}
+                  onSendFriendRequestByProfile={async (target) => {
+                    if (!onlineProfile) {
+                      throw new Error('Sign in with Google first to add friends.');
+                    }
+                    return sendFriendRequestByProfile(onlineProfile, target);
+                  }}
+                  onSendFriendRequestByUsername={async (rawName) => {
+                    if (!onlineProfile) {
+                      throw new Error('Sign in with Google first to add friends.');
+                    }
+                    return sendFriendRequestByUsername(onlineProfile, rawName);
+                  }}
+                  onAcceptFriendRequest={async (req) => {
+                    if (!onlineProfile) return;
+                    await acceptFriendRequest(onlineProfile.uid, req);
+                  }}
+                  onDeclineOrCancelFriendRequest={async (reqId) => {
+                    await declineOrCancelFriendRequest(reqId);
+                  }}
+                  onRemoveFriend={async (friendUid) => {
+                    if (!onlineProfile) return;
+                    await removeFriend(onlineProfile.uid, friendUid);
+                  }}
+                  onChallengeFriend={(targetName) => {
+                    setActiveTab('new_game');
+                    setNewGameSubTab('online');
+                    handleCreatePrivateRoom();
+                    flashNotice(
+                      `Created private room for ${targetName} — share the room code or link!`
+                    );
+                  }}
+                />
+              }
+            />
+          )}
         </div>
       </main>
 
-      {/* Post-Match Stockfish 19 Game Review Dashboard */}
+      {/* Board Skins & Options Modal (triggered from gear icon between board and right panel) */}
+      <BoardOptionsPopover
+        open={boardOptionsOpen}
+        boardSkin={boardSkin}
+        pieceSkin={pieceSkin}
+        muted={muted}
+        onSelectBoardSkin={(s) => {
+          setBoardSkin(s);
+          saveBoardSkin(s);
+        }}
+        onSelectPieceSkin={(s) => {
+          setPieceSkin(s);
+          savePieceSkin(s);
+        }}
+        onFlipBoard={() => setFlipped((f) => !f)}
+        onToggleMute={toggleMute}
+        onOpenBoardEditor={() => {
+          if (coachReviewActive) handleExitCoachReview();
+          setActiveTab('new_game');
+          setNewGameSubTab('editor');
+        }}
+        onClose={() => setBoardOptionsOpen(false)}
+      />
+
+      {/* Player Statistics Dashboard Modal */}
+      <StatisticsModal
+        open={statsModalOpen}
+        records={pastMatches}
+        displayName={onlineProfile?.displayName}
+        onClose={() => setStatsModalOpen(false)}
+        onOpenMatchHistory={() => {
+          if (coachReviewActive) handleExitCoachReview();
+          setActiveTab('history');
+          setHistorySubTab('past');
+        }}
+      />
+
+      {/* Post-Match Stockfish 19 Game Review Summary Dashboard */}
       <GameReviewModal
         open={reviewOpen}
         analyzing={reviewAnalyzing}
         progress={reviewProgress}
         report={reviewReport}
         selectedPly={viewPly}
-        onSelectPly={(ply) => setViewPly(ply)}
+        onSelectPly={handleSelectReviewPly}
+        onStartCoachReview={handleStartCoachReview}
         onClose={() => {
+          coachVoice.stop();
           setReviewOpen(false);
-          setViewPly(null);
+          if (!coachReviewActive) {
+            setViewPly(null);
+          }
         }}
       />
+
+      {/* Passwordless Unique-Username Onboarding Popup */}
+      <OnlineAccountModal
+        isOpen={accountModalOpen}
+        onClose={() => setAccountModalOpen(false)}
+        onClaimed={(profile) => {
+          const localAvatar = loadPlayerAvatar();
+          if (profile.avatarUrl) {
+            setPlayerAvatar(profile.avatarUrl);
+            savePlayerAvatar(profile.avatarUrl);
+            setOnlineProfile(profile);
+          } else if (localAvatar) {
+            updateUserAvatar(profile.uid, localAvatar).catch(() => {});
+            setOnlineProfile({ ...profile, avatarUrl: localAvatar });
+          } else {
+            setOnlineProfile(profile);
+          }
+          setAccountModalOpen(false);
+          flashNotice(`Welcome to Online Play, ${profile.displayName}!`);
+        }}
+        pendingRoomCode={pendingRoomCode}
+      />
+
+      {/* First-visit Welcome & Creator Credits Modal */}
+      <WelcomeModal
+        isOpen={welcomeModalOpen}
+        onClose={handleCloseWelcome}
+        openWithDonate={welcomeOpenWithDonate}
+      />
     </div>
+    {dioTimeSkipKey !== null && <DioTimeSkipScreenOverlay activeKey={dioTimeSkipKey} />}
+    </>
   );
 }

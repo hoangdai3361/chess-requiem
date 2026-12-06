@@ -1,0 +1,673 @@
+{
+  "entities": {
+    "UsernameClaim": {
+      "title": "UsernameClaim",
+      "description": "Immutable uniqueness reservation mapping a normalized lowercase username to its claiming Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the player who claimed this username."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 18,
+          "pattern": "^[a-zA-Z0-9_]{3,18}$",
+          "description": "Original-casing display name chosen by the player."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the username was claimed."
+        }
+      },
+      "required": ["uid", "displayName", "createdAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Passwordless player identity document storing claimed username metadata (no PII).",
+      "type": "object",
+      "properties": {
+        "displayName": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 18,
+          "pattern": "^[a-zA-Z0-9_]{3,18}$",
+          "description": "Player's display username."
+        },
+        "normalizedName": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 18,
+          "pattern": "^[a-z0-9_]{3,18}$",
+          "description": "Lowercase trimmed unique username key."
+        },
+        "avatarUrl": {
+          "type": "string",
+          "minLength": 15,
+          "maxLength": 80000,
+          "pattern": "^data:image/(webp|jpeg|png|gif);base64,[A-Za-z0-9+/=]+$",
+          "description": "Optional compressed custom profile picture data URL."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when account was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of latest update."
+        }
+      },
+      "required": ["displayName", "normalizedName", "createdAt", "updatedAt"]
+    },
+    "MatchmakingQueueEntry": {
+      "title": "MatchmakingQueueEntry",
+      "description": "Live Quick Match search ticket for a signed-in player waiting for an opponent in one of the 4 online modes.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the queued player."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 18,
+          "pattern": "^[a-zA-Z0-9_]{3,18}$",
+          "description": "Claimed display name of the queued player."
+        },
+        "avatarUrl": {
+          "type": "string",
+          "minLength": 15,
+          "maxLength": 80000,
+          "pattern": "^data:image/(webp|jpeg|png|gif);base64,[A-Za-z0-9+/=]+$",
+          "description": "Optional compressed custom profile picture data URL."
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["normal", "buffed", "requiem", "anime_chaos"],
+          "description": "Selected online game mode."
+        },
+        "timeControl": {
+          "type": "number",
+          "enum": [0, 180, 300, 600],
+          "description": "Time control in seconds (0 = unlimited)."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["waiting", "matched"],
+          "description": "Queue ticket lifecycle status."
+        },
+        "matchId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Assigned match ID once paired, or null while waiting."
+        },
+        "joinedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when player joined the queue."
+        }
+      },
+      "required": ["uid", "displayName", "mode", "timeControl", "status", "matchId", "joinedAt"]
+    },
+    "PrivateRoom": {
+      "title": "PrivateRoom",
+      "description": "Private 6-character invite room allowing two friends to launch a live match in any of the 4 online modes.",
+      "type": "object",
+      "properties": {
+        "roomCode": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 6,
+          "pattern": "^[A-Z0-9]{6}$",
+          "description": "6-character uppercase alphanumeric room code."
+        },
+        "hostUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the room host."
+        },
+        "hostDisplayName": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 18,
+          "pattern": "^[a-zA-Z0-9_]{3,18}$",
+          "description": "Display name of the room host."
+        },
+        "hostAvatarUrl": {
+          "type": "string",
+          "minLength": 15,
+          "maxLength": 80000,
+          "pattern": "^data:image/(webp|jpeg|png|gif);base64,[A-Za-z0-9+/=]+$",
+          "description": "Optional compressed custom profile picture data URL of the host."
+        },
+        "guestUid": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "UID of the joining friend (null until joined)."
+        },
+        "guestDisplayName": {
+          "type": "string",
+          "maxLength": 18,
+          "description": "Display name of the joining friend (null until joined)."
+        },
+        "guestAvatarUrl": {
+          "type": "string",
+          "minLength": 15,
+          "maxLength": 80000,
+          "pattern": "^data:image/(webp|jpeg|png|gif);base64,[A-Za-z0-9+/=]+$",
+          "description": "Optional compressed custom profile picture data URL of the guest."
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["normal", "buffed", "requiem", "anime_chaos"],
+          "description": "Selected online game mode."
+        },
+        "timeControl": {
+          "type": "number",
+          "enum": [0, 180, 300, 600],
+          "description": "Time control in seconds (0 = unlimited)."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["open", "ready", "started", "cancelled"],
+          "description": "Room lifecycle state (ready once guest joins so host can customize starting pieces)."
+        },
+        "matchId": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Created match ID once the host starts the match."
+        },
+        "customPieces": {
+          "type": "array",
+          "maxItems": 64,
+          "description": "Customizable starting piece placements synchronized live by the room host.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "color": { "type": "string", "enum": ["w", "b"] },
+              "type": { "type": "string", "enum": ["k", "q", "r", "b", "n", "p"] },
+              "tier": { "type": "string", "enum": ["standard", "buffed", "requiem", "anime"] },
+              "heroId": { "type": "string", "enum": ["gojo", "sukuna", "saitama", "dio"] },
+              "row": { "type": "number" },
+              "col": { "type": "number" }
+            },
+            "required": ["color", "type", "tier", "row", "col"]
+          }
+        },
+        "customTurn": {
+          "type": "string",
+          "enum": ["w", "b"],
+          "description": "Starting side to move configured by the room host."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when room was opened."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last status change."
+        }
+      },
+      "required": [
+        "roomCode",
+        "hostUid",
+        "hostDisplayName",
+        "guestUid",
+        "guestDisplayName",
+        "mode",
+        "timeControl",
+        "status",
+        "matchId",
+        "customPieces",
+        "customTurn",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "OnlineMatch": {
+      "title": "OnlineMatch",
+      "description": "Authoritative real-time multiplayer Chess Requiem match document synchronized between two signed-in players.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Unique match document identifier."
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["normal", "buffed", "requiem", "anime_chaos"],
+          "description": "Online game mode governing rules and initial board."
+        },
+        "matchSeed": {
+          "type": "number",
+          "description": "Shared deterministic integer seed for Anime Chaos piece placement."
+        },
+        "timeControlSeconds": {
+          "type": "number",
+          "enum": [0, 180, 300, 600],
+          "description": "Initial clock per player in seconds (0 = unlimited)."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["playing", "finished"],
+          "description": "High-level match lifecycle status."
+        },
+        "outcome": {
+          "type": "string",
+          "enum": [
+            "playing",
+            "checkmate",
+            "stalemate",
+            "draw_repetition",
+            "draw_fifty",
+            "draw_agreement",
+            "resigned",
+            "timeout",
+            "king_captured"
+          ],
+          "description": "Detailed match outcome."
+        },
+        "winner": {
+          "type": "string",
+          "enum": ["w", "b", "draw"],
+          "description": "Winner color or draw (null while playing)."
+        },
+        "whiteUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the White player."
+        },
+        "blackUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the Black player."
+        },
+        "players": {
+          "type": "object",
+          "description": "Map of { w: { uid, displayName, avatarUrl? }, b: { uid, displayName, avatarUrl? } }."
+        },
+        "activeTurn": {
+          "type": "string",
+          "enum": ["w", "b"],
+          "description": "Active turn driven by rules.ts (supports DIO Time Stop & Gojo Unlimited Void extra turns)."
+        },
+        "stateVersion": {
+          "type": "number",
+          "description": "Monotonically increasing transaction sequence counter."
+        },
+        "stateSnapshot": {
+          "type": "object",
+          "description": "Serialized full GameState object (pieces, tiers, cooldowns, activeZones, stun counters, castling)."
+        },
+        "lastAction": {
+          "type": "object",
+          "description": "Latest applied action metadata ({ seq, actorUid, type, payload, cutsceneMs, san, serverTimestamp })."
+        },
+        "clocks": {
+          "type": "object",
+          "description": "Synchronized clock state ({ whiteMs, blackMs, lastTickAt, clockPausedUntil })."
+        },
+        "drawOfferBy": {
+          "type": "string",
+          "enum": ["w", "b"],
+          "description": "Color currently offering a draw, or null."
+        },
+        "rematchOffers": {
+          "type": "object",
+          "description": "Map { w: boolean, b: boolean } tracking rematch readiness."
+        },
+        "rematchMatchId": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Match ID of the spawned rematch once both players accept."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when match was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest match update."
+        }
+      },
+      "required": [
+        "id",
+        "mode",
+        "matchSeed",
+        "timeControlSeconds",
+        "status",
+        "outcome",
+        "winner",
+        "whiteUid",
+        "blackUid",
+        "players",
+        "activeTurn",
+        "stateVersion",
+        "stateSnapshot",
+        "lastAction",
+        "clocks",
+        "drawOfferBy",
+        "rematchOffers",
+        "rematchMatchId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "OnlinePresence": {
+      "title": "OnlinePresence",
+      "description": "Ephemeral real-time heartbeat document tracking active players across the game (no PII).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the online session."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["online"],
+          "description": "Active presence state."
+        },
+        "lastSeen": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest heartbeat."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 18,
+          "pattern": "^[a-zA-Z0-9_]{3,18}$",
+          "description": "Optional public display username for live player list."
+        }
+      },
+      "required": ["uid", "status", "lastSeen"]
+    },
+    "PublicPlayer": {
+      "title": "PublicPlayer",
+      "description": "Public-safe directory profile for Chess Players tab (no PII).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 18,
+          "pattern": "^[a-zA-Z0-9_]{3,18}$"
+        },
+        "normalizedName": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 18,
+          "pattern": "^[a-z0-9_]{3,18}$"
+        },
+        "avatarUrl": {
+          "type": "string",
+          "minLength": 15,
+          "maxLength": 80000,
+          "pattern": "^data:image/(webp|jpeg|png|gif);base64,[A-Za-z0-9+/=]+$"
+        },
+        "gamesPlayed": { "type": "number" },
+        "wins": { "type": "number" },
+        "losses": { "type": "number" },
+        "draws": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "normalizedName", "gamesPlayed", "wins", "losses", "draws", "updatedAt"]
+    },
+    "FriendEntry": {
+      "title": "FriendEntry",
+      "description": "Saved friend entry under a signed-in user's private friends subcollection.",
+      "type": "object",
+      "properties": {
+        "friendUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 18,
+          "pattern": "^[a-zA-Z0-9_]{3,18}$"
+        },
+        "normalizedName": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 18,
+          "pattern": "^[a-z0-9_]{3,18}$"
+        },
+        "addedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["friendUid", "displayName", "normalizedName", "addedAt"]
+    },
+    "MatchChatMessage": {
+      "title": "MatchChatMessage",
+      "description": "Real-time chat message inside a live online match subcollection.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "matchId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderName": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 18,
+          "pattern": "^[a-zA-Z0-9_]{3,18}$"
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "matchId", "senderUid", "senderName", "text", "createdAt"]
+    },
+    "RoomChatMessage": {
+      "title": "RoomChatMessage",
+      "description": "Real-time chat message inside a custom/private room subcollection.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "roomCode": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 6,
+          "pattern": "^[A-Z0-9]{6}$"
+        },
+        "senderUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderName": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 18,
+          "pattern": "^[a-zA-Z0-9_]{3,18}$"
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "roomCode", "senderUid", "senderName", "text", "createdAt"]
+    },
+    "FriendRequest": {
+      "title": "FriendRequest",
+      "description": "Mutual friend request connecting two authenticated players.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fromUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fromDisplayName": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 18,
+          "pattern": "^[a-zA-Z0-9_]{3,18}$"
+        },
+        "fromNormalizedName": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 18,
+          "pattern": "^[a-z0-9_]{3,18}$"
+        },
+        "toUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "toDisplayName": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 18,
+          "pattern": "^[a-zA-Z0-9_]{3,18}$"
+        },
+        "toNormalizedName": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 18,
+          "pattern": "^[a-z0-9_]{3,18}$"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "accepted", "declined"]
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "fromUid",
+        "fromDisplayName",
+        "fromNormalizedName",
+        "toUid",
+        "toDisplayName",
+        "toNormalizedName",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/usernames/{normalizedName}": {
+      "schema": { "$ref": "#/entities/UsernameClaim" },
+      "description": "Immutable username reservations enforcing global case-insensitive uniqueness."
+    },
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private player profile holding claimed username for returning sessions."
+    },
+    "/users/{uid}/friends/{friendUid}": {
+      "schema": { "$ref": "#/entities/FriendEntry" },
+      "description": "Owner-isolated list of Chess Requiem friends for quick status tracking and invites."
+    },
+    "/friend_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/FriendRequest" },
+      "description": "Mutual friend requests between signed-in players."
+    },
+    "/public_players/{uid}": {
+      "schema": { "$ref": "#/entities/PublicPlayer" },
+      "description": "Public player directory powering the Chess Players tab (displayName and public match stats only)."
+    },
+    "/matchmaking_queue/{uid}": {
+      "schema": { "$ref": "#/entities/MatchmakingQueueEntry" },
+      "description": "Active Quick Match queue entries for atomic pairing across the 4 online modes."
+    },
+    "/rooms/{roomCode}": {
+      "schema": { "$ref": "#/entities/PrivateRoom" },
+      "description": "Private 6-character invite rooms for playing a friend."
+    },
+    "/rooms/{roomCode}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/RoomChatMessage" },
+      "description": "Real-time chat messages inside a custom/private room."
+    },
+    "/matches/{matchId}": {
+      "schema": { "$ref": "#/entities/OnlineMatch" },
+      "description": "Live multiplayer match state, moves, clocks, draw offers, and rematches."
+    },
+    "/matches/{matchId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/MatchChatMessage" },
+      "description": "Real-time chat messages between the two participants of an online match."
+    },
+    "/presence/{uid}": {
+      "schema": { "$ref": "#/entities/OnlinePresence" },
+      "description": "Live global presence heartbeats used to display how many players are online across the game."
+    }
+  }
+}

@@ -89,10 +89,11 @@ export interface GameState {
   halfmoveClock: number;
   fullmoveNumber: number;
   activeZones: ActiveZone[];
-  extraTurnsRemaining: number; // Used by DIO's ZA WARUDO!
+  extraTurnsRemaining: number; // Used by DIO's ZA WARUDO! and Gojo's Unlimited Void
   timeStopOwner: Color | null;
+  timeStopSource?: 'za_warudo' | 'unlimited_void' | null;
   positionCounts: Record<string, number>;
-  status: 'playing' | 'checkmate' | 'stalemate' | 'draw_repetition' | 'draw_fifty' | 'resigned' | 'timeout' | 'king_captured';
+  status: 'playing' | 'checkmate' | 'stalemate' | 'draw_repetition' | 'draw_fifty' | 'draw_agreement' | 'resigned' | 'timeout' | 'king_captured';
   winner: Color | 'draw' | null;
   inCheck: Color | null;
   lastMove?: {
@@ -159,9 +160,18 @@ export type MoveClassification =
   | 'best'
   | 'excellent'
   | 'good'
+  | 'book'
   | 'inaccuracy'
   | 'mistake'
+  | 'miss'
   | 'blunder';
+
+export interface SquareArrowCoords {
+  fromRow: number;
+  fromCol: number;
+  toRow: number;
+  toCol: number;
+}
 
 export interface AnalyzedMove {
   ply: number;
@@ -169,11 +179,27 @@ export interface AnalyzedMove {
   mover: Color;
   san: string;
   uci?: string;
+  fromRow: number;
+  fromCol: number;
+  toRow: number;
+  toCol: number;
   evalBefore: EvalScore;
   evalAfter: EvalScore;
+  evalBeforeLabel: string;
+  evalAfterLabel: string;
+  evalDeltaLabel: string;
   bestMoveUci?: string;
+  bestMoveSan?: string;
+  bestMoveCoords?: SquareArrowCoords;
+  threatArrow?: SquareArrowCoords & { targetName?: string };
   cpLoss: number;
   classification: MoveClassification;
+  isKeyMoment: boolean;
+  isVariantSpecial: boolean;
+  variantTag?: string;
+  coachHeadline: string;
+  coachExplanation: string;
+  coachTip?: string;
 }
 
 export interface GameReviewReport {
@@ -192,9 +218,18 @@ export interface VfxOverlay {
     | 'hollow_purple'
     | 'unlimited_void'
     | 'malevolent_shrine'
+    | 'malevolent_shrine_slash'
     | 'cleave'
     | 'serious_punch'
     | 'table_flip'
+    | 'saitama_normal_punch'
+    | 'saitama_dash'
+    | 'gojo_move'
+    | 'gojo_capture'
+    | 'sukuna_move'
+    | 'sukuna_capture'
+    | 'dio_timeskip_move'
+    | 'dio_capture'
     | 'za_warudo'
     | 'road_roller'
     | 'return_to_zero'
@@ -208,6 +243,9 @@ export interface VfxOverlay {
   targetCol?: number;
   direction?: { dr: number; dc: number };
   squares?: Array<{ row: number; col: number }>;
+  pieceId?: string;
+  pieceColor?: Color;
+  targetPiece?: Piece;
   label?: string;
 }
 

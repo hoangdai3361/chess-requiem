@@ -1,7 +1,11 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { ChessPieceSvg } from '../data/skins';
 import { Color, Piece, PieceSkinId } from '../engine/types';
+import { isAdminUsername } from '../multiplayer/types';
+import { AdminTagBadge } from './OnlineChatBar';
 import { Cpu, User } from 'lucide-react';
+
+const STOCKFISH_PFP_URL = '/assets/aistudio/icon_512x512_2x_82c6bab9.webp';
 
 interface PlayerBarProps {
   name: string;
@@ -14,6 +18,8 @@ interface PlayerBarProps {
   materialAdvantage: number; // > 0 if this player is ahead
   pieceSkin: PieceSkinId;
   thinking?: boolean;
+  clockPaused?: boolean;
+  avatarUrl?: string | null;
 }
 
 function formatClock(totalSeconds: number | null): string {
@@ -35,8 +41,17 @@ export const PlayerBar: React.FC<PlayerBarProps> = ({
   materialAdvantage,
   pieceSkin,
   thinking = false,
+  clockPaused = false,
+  avatarUrl = null,
 }) => {
+  const [pfpError, setPfpError] = useState(false);
+  const [customPfpError, setCustomPfpError] = useState(false);
   const lowTime = timeSeconds !== null && timeSeconds <= 30 && timeSeconds > 0;
+  const isAdmin = !isAI && isAdminUsername(name);
+
+  useEffect(() => {
+    setCustomPfpError(false);
+  }, [avatarUrl]);
 
   // Sort captured pieces by standard order
   const order = { q: 1, r: 2, b: 3, n: 4, p: 5, k: 0 };
@@ -49,18 +64,41 @@ export const PlayerBar: React.FC<PlayerBarProps> = ({
       {/* Left: Avatar + Name + Captured strip */}
       <div className="flex min-w-0 items-center gap-2.5">
         <div
-          className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-[4px] border ${
+          className={`flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-[6px] border ${
             isAI
-              ? 'border-[#81b64c]/40 bg-[#262421] text-[#81b64c]'
+              ? 'border-[#81b64c]/45 bg-[#1b1a17] text-[#81b64c]'
               : 'border-white/15 bg-[#3c3935] text-[#e7e5e2]'
           }`}
         >
-          {isAI ? <Cpu className="h-5 w-5" /> : <User className="h-5 w-5" />}
+          {isAI ? (
+            !pfpError ? (
+              <img
+                src={STOCKFISH_PFP_URL}
+                alt="Stockfish"
+                draggable={false}
+                onError={() => setPfpError(true)}
+                className="h-full w-full object-cover select-none"
+              />
+            ) : (
+              <Cpu className="h-5 w-5" />
+            )
+          ) : avatarUrl && !customPfpError ? (
+            <img
+              src={avatarUrl}
+              alt={name}
+              draggable={false}
+              onError={() => setCustomPfpError(true)}
+              className="h-full w-full object-cover select-none"
+            />
+          ) : (
+            <User className="h-5 w-5" />
+          )}
         </div>
 
         <div className="min-w-0">
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5">
             <span className="truncate text-sm font-bold text-[#f1f1f1]">{name}</span>
+            {isAdmin && <AdminTagBadge />}
             <span className="font-mono-tabular text-xs font-medium text-[#9e9b96]">
               ({eloLabel})
             </span>
@@ -86,9 +124,12 @@ export const PlayerBar: React.FC<PlayerBarProps> = ({
 
       {/* Right: Chess.com style tabular clock */}
       <div
+        title={clockPaused ? 'Clock paused during cutscene' : undefined}
         className={`font-mono-tabular flex h-9 min-w-[84px] shrink-0 items-center justify-end rounded-[4px] px-3 text-base font-bold transition-colors ${
           isActiveTurn
-            ? lowTime
+            ? clockPaused
+              ? 'bg-[#2f2b22] text-amber-200 ring-1 ring-amber-400/50'
+              : lowTime
               ? 'bg-[#b33430] text-white'
               : color === 'w'
               ? 'bg-[#f1f1f1] text-[#211f1c]'

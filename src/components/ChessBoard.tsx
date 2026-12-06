@@ -1,6 +1,7 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { BOARD_SKIN_MAP } from '../data/skins';
 import {
+  BlockedCaptureRejection,
   chebyshevDist,
   FILES,
   getAreaSquares,
@@ -10,21 +11,65 @@ import {
   getPieceDisplayName,
   getSeriousPunchCone,
   getShieldBashTargets,
+  isSaitama,
   isValidRoadRollerAnchor,
   RANKS,
   squareToAlgebraic,
 } from '../engine/rules';
+import { MOVE_CLASSIFICATION_META } from '../engine/gameReview';
 import {
+  ActiveZone,
+  AnimeHeroId,
   BoardAnnotationArrow,
   BoardSkinId,
   ChessMove,
+  Color,
   GameState,
+  MoveClassification,
   Piece,
   PieceSkinId,
   SkillId,
+  SquareArrowCoords,
   VfxOverlay,
 } from '../engine/types';
+import {
+  MalevolentShrineActivation,
+  MalevolentShrineAmbient,
+  MalevolentShrineTurnSlashVfx,
+  MS_UNIFIED_FADEOUT_MS,
+  UnlimitedVoidDomainLayer,
+  UV_STAGE1_START_MS,
+  UV_UNIFIED_FADEOUT_MS,
+} from './DomainExpansionVfx';
+import {
+  SaitamaNormalPunchVfx,
+  SaitamaSonicDashVfx,
+  SeriousPunchVfx,
+  SeriousTableFlipGroundVfx,
+  SeriousTableFlipVfx,
+} from './SaitamaVfx';
+import {
+  DioCaptureVfx,
+  DioTimeSkipMoveVfx,
+  GojoCaptureVfx,
+  GojoMoveVfx,
+  SukunaCaptureVfx,
+  SukunaMoveVfx,
+} from './AnimeMoveVfx';
+import { HollowPurpleVfx } from './HollowPurpleVfx';
+import { MoveBadgeIcon } from './MoveBadgeIcon';
 import { DyingPiece, PieceLayer } from './PieceLayer';
+import { RoadRollerVfx } from './RoadRollerVfx';
+import { CleaveVfx } from './CleaveVfx';
+
+export interface BoardReviewOverlay {
+  fromRow: number;
+  fromCol: number;
+  toRow: number;
+  toCol: number;
+  classification: MoveClassification;
+  tooltip: string;
+}
 
 interface ChessBoardProps {
   state: GameState;
@@ -34,11 +79,20 @@ interface ChessBoardProps {
   flipped: boolean;
   selectedPieceId: string | null;
   legalMovesForSelected: ChessMove[];
+  blockedCapturesForSelected?: BlockedCaptureRejection[];
+  knockbackImpactSquare?: { row: number; col: number; heroId?: AnimeHeroId } | null;
   activeSkill: { piece: Piece; skillId: SkillId } | null;
   vfxList: VfxOverlay[];
-  bestMoveArrow?: { fromRow: number; fromCol: number; toRow: number; toCol: number } | null;
+  bestMoveArrow?: SquareArrowCoords | null;
+  threatArrow?: SquareArrowCoords | null;
+  reviewMoveOverlay?: BoardReviewOverlay | null;
+  showReviewBadge?: boolean;
   interactive: boolean;
   editorMode?: boolean;
+  timeStopVisualDelayed?: boolean;
+  piecePositionOverrides?: Record<string, { row: number; col: number }>;
+  tremblingPieceIds?: Set<string>;
+  flingingPieceIds?: Set<string>;
   onSquareClick: (row: number, col: number) => void;
   onPieceDragDrop: (pieceId: string, toRow: number, toCol: number) => void;
   onSkillConfirmSquare?: (row: number, col: number) => void;
@@ -53,11 +107,20 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
   flipped,
   selectedPieceId,
   legalMovesForSelected,
+  blockedCapturesForSelected = [],
+  knockbackImpactSquare = null,
   activeSkill,
   vfxList,
   bestMoveArrow,
+  threatArrow,
+  reviewMoveOverlay,
+  showReviewBadge = true,
   interactive,
   editorMode = false,
+  timeStopVisualDelayed = false,
+  piecePositionOverrides,
+  tremblingPieceIds,
+  flingingPieceIds,
   onSquareClick,
   onPieceDragDrop,
   onSkillConfirmSquare,
@@ -70,6 +133,7 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
   const [draggingPieceId, setDraggingPieceId] = useState<string | null>(null);
   const [dragPos, setDragPos] = useState<{ x: number; y: number } | null>(null);
   const dragStartRef = useRef<{ row: number; col: number; x: number; y: number; moved: boolean } | null>(null);
+  const selectedOnPointerDownRef = useRef<string | null>(null);
 
   // Hover square for live skill targeting preview
   const [hoverSq, setHoverSq] = useState<{ row: number; col: number } | null>(null);
@@ -84,6 +148,16 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
     [state.pieces, selectedPieceId]
   );
 
+  const hiddenPieceIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const vfx of vfxList) {
+      if (vfx.kind === 'road_roller' && vfx.pieceId) {
+        ids.add(vfx.pieceId);
+      }
+    }
+    return ids.size > 0 ? ids : undefined;
+  }, [vfxList]);
+
   const legalTargetMap = useMemo(() => {
     const map = new Map<string, ChessMove>();
     for (const m of legalMovesForSelected) {
@@ -93,6 +167,14 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
     }
     return map;
   }, [legalMovesForSelected]);
+
+  const blockedTargetMap = useMemo(() => {
+    const map = new Map<string, BlockedCaptureRejection>();
+    for (const b of blockedCapturesForSelected) {
+      map.set(`${b.toRow},${b.toCol}`, b);
+    }
+    return map;
+  }, [blockedCapturesForSelected]);
 
   // Compute live skill telegraph squares based on activeSkill + hoverSq
   const { validSkillTargets, telegraphSquares } = useMemo(() => {
@@ -279,8 +361,13 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
       (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
       // Select piece immediately on pointer down in play mode so legal move dots appear during drag
       if (!editorMode && piece.id !== selectedPieceId) {
+        selectedOnPointerDownRef.current = piece.id;
         onSquareClick(coords.row, coords.col);
+      } else {
+        selectedOnPointerDownRef.current = null;
       }
+    } else {
+      selectedOnPointerDownRef.current = null;
     }
   };
 
@@ -363,6 +450,7 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
       setDragPos(null);
 
       if (wasDragging && draggedId && coords) {
+        selectedOnPointerDownRef.current = null;
         onPieceDragDrop(draggedId, coords.row, coords.col);
         return;
       }
@@ -417,8 +505,254 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
     );
   };
 
-  const unlimitedVoidActive = state.activeZones.some((z) => z.type === 'unlimited_void');
-  const malevolentShrines = state.activeZones.filter((z) => z.type === 'malevolent_shrine');
+  const unlimitedVoidZone = useMemo(
+    () => state.activeZones.find((z) => z.type === 'unlimited_void') ?? null,
+    [state.activeZones]
+  );
+  const uvVfx = useMemo(
+    () => vfxList.find((v) => v.kind === 'unlimited_void') ?? null,
+    [vfxList]
+  );
+
+  interface UvVisualState {
+    zoneId: string;
+    owner: Color;
+    originRow: number;
+    originCol: number;
+    skipIntro: boolean;
+    stage1Started: boolean;
+    fadingOut: boolean;
+    stunnedSquares: Array<{ row: number; col: number }>;
+    fadingStunPieceIds: Set<string>;
+  }
+
+  const [uvVisual, setUvVisual] = useState<UvVisualState | null>(null);
+  const uvStage1TimerRef = useRef<number | null>(null);
+  const uvFadeTimerRef = useRef<number | null>(null);
+  const lastUvStunnedIdsRef = useRef<string[]>([]);
+
+  // Track latest stunned piece IDs while Unlimited Void is active so they fade out with the domain
+  if (unlimitedVoidZone) {
+    lastUvStunnedIdsRef.current = state.pieces
+      .filter((p) => (p.stunnedTurns ?? 0) > 0 && !isSaitama(p))
+      .map((p) => p.id);
+  }
+
+  useEffect(() => {
+    if (unlimitedVoidZone) {
+      if (uvFadeTimerRef.current !== null) {
+        window.clearTimeout(uvFadeTimerRef.current);
+        uvFadeTimerRef.current = null;
+      }
+
+      setUvVisual((prev) => {
+        if (prev && prev.zoneId === unlimitedVoidZone.id && !prev.fadingOut) {
+          return prev;
+        }
+        const isLiveActivation = Boolean(uvVfx);
+        const stunnedSquares =
+          uvVfx?.squares ??
+          state.pieces
+            .filter((p) => (p.stunnedTurns ?? 0) > 0 && !isSaitama(p))
+            .map((p) => ({ row: p.row, col: p.col }));
+
+        if (uvStage1TimerRef.current !== null) {
+          window.clearTimeout(uvStage1TimerRef.current);
+          uvStage1TimerRef.current = null;
+        }
+        if (isLiveActivation) {
+          const targetZoneId = unlimitedVoidZone.id;
+          uvStage1TimerRef.current = window.setTimeout(() => {
+            uvStage1TimerRef.current = null;
+            setUvVisual((cur) =>
+              cur && cur.zoneId === targetZoneId ? { ...cur, stage1Started: true } : cur
+            );
+          }, UV_STAGE1_START_MS);
+        }
+
+        return {
+          zoneId: unlimitedVoidZone.id,
+          owner: unlimitedVoidZone.owner,
+          originRow: unlimitedVoidZone.centerRow,
+          originCol: unlimitedVoidZone.centerCol,
+          skipIntro: !isLiveActivation,
+          stage1Started: !isLiveActivation,
+          fadingOut: false,
+          stunnedSquares,
+          fadingStunPieceIds: new Set<string>(),
+        };
+      });
+    } else {
+      if (uvStage1TimerRef.current !== null) {
+        window.clearTimeout(uvStage1TimerRef.current);
+        uvStage1TimerRef.current = null;
+      }
+
+      setUvVisual((prev) => {
+        if (!prev || prev.fadingOut) return prev;
+        const endedNaturally =
+          state.lastMove !== null &&
+          (state.turn !== prev.owner || state.status !== 'playing');
+
+        if (!endedNaturally) {
+          return null;
+        }
+
+        if (uvFadeTimerRef.current !== null) {
+          window.clearTimeout(uvFadeTimerRef.current);
+        }
+        uvFadeTimerRef.current = window.setTimeout(() => {
+          uvFadeTimerRef.current = null;
+          setUvVisual(null);
+        }, UV_UNIFIED_FADEOUT_MS);
+
+        return {
+          ...prev,
+          fadingOut: true,
+          fadingStunPieceIds: prev.stage1Started
+            ? new Set(lastUvStunnedIdsRef.current)
+            : new Set<string>(),
+        };
+      });
+    }
+  }, [unlimitedVoidZone, uvVfx, state.lastMove, state.turn, state.status, state.pieces]);
+
+  useEffect(() => {
+    return () => {
+      if (uvStage1TimerRef.current !== null) {
+        window.clearTimeout(uvStage1TimerRef.current);
+      }
+      if (uvFadeTimerRef.current !== null) {
+        window.clearTimeout(uvFadeTimerRef.current);
+      }
+      if (msFadeTimerRef.current !== null) {
+        window.clearTimeout(msFadeTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Derive frame-0 render descriptor so UnlimitedVoidDomainLayer never flashes or unmounts
+  // across either activation (t=0) or Turn-3 fade-out transition
+  const uvEndedNaturally =
+    !unlimitedVoidZone &&
+    Boolean(uvVisual) &&
+    !uvVisual!.fadingOut &&
+    state.lastMove !== null &&
+    (state.turn !== uvVisual!.owner || state.status !== 'playing');
+
+  const renderedUv = unlimitedVoidZone
+    ? uvVisual && uvVisual.zoneId === unlimitedVoidZone.id
+      ? uvVisual
+      : {
+          zoneId: unlimitedVoidZone.id,
+          owner: unlimitedVoidZone.owner,
+          originRow: unlimitedVoidZone.centerRow,
+          originCol: unlimitedVoidZone.centerCol,
+          skipIntro: !uvVfx,
+          stage1Started: !uvVfx,
+          fadingOut: false,
+          stunnedSquares:
+            uvVfx?.squares ??
+            state.pieces
+              .filter((p) => (p.stunnedTurns ?? 0) > 0 && !isSaitama(p))
+              .map((p) => ({ row: p.row, col: p.col })),
+          fadingStunPieceIds: new Set<string>(),
+        }
+    : uvVisual && (uvVisual.fadingOut || uvEndedNaturally)
+    ? {
+        ...uvVisual,
+        fadingOut: true,
+        fadingStunPieceIds: uvVisual.fadingOut
+          ? uvVisual.fadingStunPieceIds
+          : uvVisual.stage1Started
+          ? new Set(lastUvStunnedIdsRef.current)
+          : new Set<string>(),
+      }
+    : null;
+
+  const suppressStunVisuals = Boolean(unlimitedVoidZone && renderedUv && !renderedUv.stage1Started);
+  const fadingStunPieceIds = renderedUv?.fadingOut ? renderedUv.fadingStunPieceIds : undefined;
+
+  const uvOriginSq = renderedUv
+    ? { row: renderedUv.originRow, col: renderedUv.originCol }
+    : null;
+
+  const malevolentShrines = useMemo(
+    () => state.activeZones.filter((z) => z.type === 'malevolent_shrine'),
+    [state.activeZones]
+  );
+  const isMsActivating = vfxList.some((v) => v.kind === 'malevolent_shrine');
+
+  interface MsVisualState {
+    zones: ActiveZone[];
+    sukunaSquares: Array<{ owner: Color; row: number; col: number }>;
+    fadingOut: boolean;
+  }
+
+  const [msVisual, setMsVisual] = useState<MsVisualState | null>(null);
+  const msFadeTimerRef = useRef<number | null>(null);
+
+  const liveSukunaSquares = useMemo(
+    () =>
+      state.pieces
+        .filter((p) => p.heroId === 'sukuna')
+        .map((p) => ({ owner: p.color, row: p.row, col: p.col })),
+    [state.pieces]
+  );
+
+  useEffect(() => {
+    if (malevolentShrines.length > 0) {
+      if (msFadeTimerRef.current !== null) {
+        window.clearTimeout(msFadeTimerRef.current);
+        msFadeTimerRef.current = null;
+      }
+      setMsVisual({
+        zones: malevolentShrines,
+        sukunaSquares: liveSukunaSquares,
+        fadingOut: false,
+      });
+    } else {
+      setMsVisual((prev) => {
+        if (!prev || prev.fadingOut) return prev;
+        // Fade out smoothly when the domain finishes during the match (skip on fresh board reset)
+        const endedInMatch = Boolean(state.lastMove) || state.fullmoveNumber > 1;
+        if (!endedInMatch) {
+          return null;
+        }
+        if (msFadeTimerRef.current !== null) {
+          window.clearTimeout(msFadeTimerRef.current);
+        }
+        msFadeTimerRef.current = window.setTimeout(() => {
+          msFadeTimerRef.current = null;
+          setMsVisual(null);
+        }, MS_UNIFIED_FADEOUT_MS);
+        return {
+          ...prev,
+          fadingOut: true,
+        };
+      });
+    }
+  }, [malevolentShrines, liveSukunaSquares, state.lastMove, state.fullmoveNumber]);
+
+  const msEndedNaturally =
+    malevolentShrines.length === 0 &&
+    Boolean(msVisual) &&
+    !msVisual!.fadingOut &&
+    (Boolean(state.lastMove) || state.fullmoveNumber > 1);
+
+  const renderedMs: MsVisualState | null =
+    malevolentShrines.length > 0
+      ? {
+          zones: malevolentShrines,
+          sukunaSquares: liveSukunaSquares,
+          fadingOut: false,
+        }
+      : msVisual && (msVisual.fadingOut || msEndedNaturally)
+      ? {
+          ...msVisual,
+          fadingOut: true,
+        }
+      : null;
 
   const checkedKing = state.inCheck
     ? state.pieces.find((p) => p.color === state.inCheck && p.type === 'k')
@@ -454,14 +788,8 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
             state.lastMove && state.lastMove.fromRow === row && state.lastMove.fromCol === col;
           const isLastTo =
             state.lastMove && state.lastMove.toRow === row && state.lastMove.toCol === col;
-          const isSelected = selectedPiece && selectedPiece.row === row && selectedPiece.col === col;
-          const isCheckedKing = checkedKing && checkedKing.row === row && checkedKing.col === col;
-          const legalMove = legalTargetMap.get(sqKey);
-          const isCoral = coralSquares.has(sqKey);
-          const isSkillTarget = validSkillTargets.has(sqKey);
-          const isTelegraph = telegraphSquares.has(sqKey);
 
-          const inMalevolentShrine = malevolentShrines.some(
+          const inMalevolentShrine = (renderedMs?.zones ?? malevolentShrines).some(
             (z) => chebyshevDist(row, col, z.centerRow, z.centerCol) <= z.radius
           );
 
@@ -469,17 +797,35 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
             ? `, ${pieceHere.color === 'w' ? 'White' : 'Black'} ${getPieceDisplayName(pieceHere)}`
             : '';
 
+          const isReviewFrom =
+            reviewMoveOverlay &&
+            reviewMoveOverlay.fromRow === row &&
+            reviewMoveOverlay.fromCol === col;
+          const isReviewTo =
+            reviewMoveOverlay &&
+            reviewMoveOverlay.toRow === row &&
+            reviewMoveOverlay.toCol === col;
+          const reviewMeta = reviewMoveOverlay
+            ? MOVE_CLASSIFICATION_META[reviewMoveOverlay.classification]
+            : null;
+
           return (
             <button
               key={sqKey}
               type="button"
               data-square={alg}
+              title={isReviewTo && reviewMoveOverlay ? reviewMoveOverlay.tooltip : undefined}
               aria-label={`Square ${alg}${pieceLabel}`}
               onClick={() => {
                 if (!interactive) return;
                 if (activeSkill && onSkillConfirmSquare) {
                   return; // handled on pointer down for crisp skill confirmation
                 }
+                if (pieceHere && selectedOnPointerDownRef.current === pieceHere.id) {
+                  selectedOnPointerDownRef.current = null;
+                  return; // already selected on this click's pointerdown
+                }
+                selectedOnPointerDownRef.current = null;
                 onSquareClick(row, col);
               }}
               className="relative flex h-full w-full items-center justify-center p-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#81b64c]"
@@ -487,59 +833,34 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
                 backgroundColor: isLight ? skin.light : skin.dark,
               }}
             >
-              {/* Last move highlight */}
-              {(isLastFrom || isLastTo) && (
+              {/* Last move highlight (tinted subtly by review classification when reviewing) */}
+              {(isLastFrom || isLastTo || isReviewFrom || isReviewTo) && (
                 <span
                   className="pointer-events-none absolute inset-0"
                   style={{
-                    backgroundColor: isLastTo ? skin.highlightTo : skin.highlightFrom,
+                    backgroundColor:
+                      reviewMeta && (isReviewTo || isReviewFrom)
+                        ? isReviewTo
+                          ? reviewMeta.tintTo
+                          : reviewMeta.tintFrom
+                        : isLastTo
+                        ? skin.highlightTo
+                        : skin.highlightFrom,
+                    boxShadow:
+                      reviewMeta && isReviewTo
+                        ? `inset 0 0 0 2.5px ${reviewMeta.ringColor}`
+                        : undefined,
                   }}
                 />
               )}
 
-              {/* Selected square highlight */}
-              {isSelected && (
-                <span className="pointer-events-none absolute inset-0 bg-[#f6f669]/65" />
-              )}
-
-              {/* Malevolent Shrine crimson 5x5 aura */}
-              {inMalevolentShrine && (
+              {/* Malevolent Shrine crimson 5x5 subtle tile accent (enhanced by MalevolentShrineAmbient overlay) */}
+              {inMalevolentShrine && !isMsActivating && (
                 <span
-                  className="pointer-events-none absolute inset-0 border border-red-500/35 bg-red-700/30"
+                  className={`pointer-events-none absolute inset-0 border border-red-500/20 bg-red-900/18 ${
+                    renderedMs?.fadingOut ? 'animate-ms-unified-fadeout' : ''
+                  }`}
                 />
-              )}
-
-              {/* Red Check Glow */}
-              {isCheckedKing && (
-                <span
-                  className="pointer-events-none absolute inset-0"
-                  style={{
-                    background:
-                      'radial-gradient(circle, rgba(239,68,68,0.92) 0%, rgba(220,38,38,0.58) 55%, rgba(220,38,38,0) 78%)',
-                  }}
-                />
-              )}
-
-              {/* Right-click Coral Highlight */}
-              {isCoral && (
-                <span className="pointer-events-none absolute inset-0 bg-[#eb6150]/75" />
-              )}
-
-              {/* Skill Valid Target & Hover Telegraph */}
-              {isSkillTarget && !isTelegraph && (
-                <span className="pointer-events-none absolute inset-0 bg-violet-500/20 ring-1 ring-inset ring-violet-400/45" />
-              )}
-              {isTelegraph && (
-                <span className="pointer-events-none absolute inset-0 bg-fuchsia-500/45 ring-2 ring-inset ring-fuchsia-200/90" />
-              )}
-
-              {/* Legal Move Dot (empty) or Capture Ring (occupied) */}
-              {legalMove && !activeSkill && (
-                pieceHere && pieceHere.color !== state.turn ? (
-                  <span className="pointer-events-none absolute inset-[6%] rounded-full border-[5px] border-black/22" />
-                ) : (
-                  <span className="pointer-events-none h-[30%] w-[30%] rounded-full bg-black/22" />
-                )
               )}
 
               {/* Inner-edge Coordinates (Chess.com style: rank on left column, file on bottom row) */}
@@ -564,46 +885,178 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
         })}
       </div>
 
-      {/* Domain Expansion: Unlimited Void Cosmic Starfield Overlay */}
-      {unlimitedVoidActive && (
-        <div
-          className="pointer-events-none absolute inset-0 z-10 overflow-hidden"
-          style={{
-            background:
-              'radial-gradient(circle at 50% 45%, rgba(30, 27, 75, 0.35), rgba(10, 8, 32, 0.62))',
-          }}
-        >
-          <svg viewBox="0 0 800 800" className="h-full w-full opacity-70" aria-hidden="true">
-            {[
-              [80, 120, 2.2],
-              [210, 60, 1.5],
-              [340, 190, 2.6],
-              [520, 90, 1.8],
-              [690, 160, 2.2],
-              [140, 340, 1.6],
-              [420, 390, 3.0],
-              [630, 320, 2.0],
-              [740, 480, 1.8],
-              [110, 590, 2.5],
-              [290, 680, 1.6],
-              [510, 620, 2.4],
-              [670, 710, 2.0],
-            ].map(([cx, cy, r], i) => (
-              <circle key={i} cx={cx} cy={cy} r={r} fill="#e0e7ff" />
-            ))}
-            <circle cx="400" cy="400" r="240" fill="none" stroke="#818cf8" strokeWidth="1.5" strokeDasharray="8 12" opacity="0.5" />
-          </svg>
-        </div>
+      {/* Domain Expansion: Unified Unlimited Void Layer (z-10: strictly ABOVE board skin, strictly BELOW pieces) */}
+      {renderedUv && uvOriginSq && (
+        <UnlimitedVoidDomainLayer
+          key={renderedUv.zoneId}
+          origin={sqCenter(uvOriginSq.row, uvOriginSq.col)}
+          stunnedSquares={renderedUv.stunnedSquares}
+          flipped={flipped}
+          skipIntro={renderedUv.skipIntro}
+          fadingOut={renderedUv.fadingOut}
+        />
       )}
 
-      {/* Time Stop (ZA WARUDO!) subtle golden monochrome edge frame */}
-      {state.extraTurnsRemaining > 0 && (
-        <div
-          className="pointer-events-none absolute inset-0 z-10 border-4 border-amber-400/75"
-          style={{
-            boxShadow: 'inset 0 0 42px rgba(234, 179, 8, 0.35)',
-          }}
+      {/* Domain Expansion: Malevolent Shrine Persistent 5x5 Shrine Perimeter & Embers */}
+      {renderedMs && renderedMs.zones.length > 0 && (
+        <MalevolentShrineAmbient
+          key={renderedMs.zones.map((z) => z.id).join(',')}
+          zones={renderedMs.zones}
+          flipped={flipped}
+          delayedReveal={isMsActivating && !renderedMs.fadingOut}
+          fadingOut={renderedMs.fadingOut}
+          sukunaSquares={renderedMs.sukunaSquares}
         />
+      )}
+
+      {/* Move, Selection, Check & Skill Indicator Layer (z-20: strictly ABOVE domain overlays, strictly BELOW pieces) */}
+      {(() => {
+        const isUvActive = Boolean(renderedUv && renderedUv.stage1Started);
+        return (
+          <div
+            data-testid="board-indicator-layer"
+            className="pointer-events-none absolute inset-0 z-20 grid grid-cols-8 grid-rows-8"
+          >
+            {Array.from({ length: 64 }).map((_, idx) => {
+              const dRow = Math.floor(idx / 8);
+              const dCol = idx % 8;
+              const row = flipped ? 7 - dRow : dRow;
+              const col = flipped ? 7 - dCol : dCol;
+              const sqKey = `${row},${col}`;
+              const pieceHere = getPieceAt(state.pieces, row, col);
+
+              const isSelected =
+                selectedPiece && selectedPiece.row === row && selectedPiece.col === col;
+              const isCheckedKing =
+                checkedKing && checkedKing.row === row && checkedKing.col === col;
+              const legalMove = legalTargetMap.get(sqKey);
+              const blockedCapture = blockedTargetMap.get(sqKey);
+              const isKnockbackImpact =
+                knockbackImpactSquare &&
+                knockbackImpactSquare.row === row &&
+                knockbackImpactSquare.col === col;
+              const isCoral = coralSquares.has(sqKey);
+              const isSkillTarget = validSkillTargets.has(sqKey);
+              const isTelegraph = telegraphSquares.has(sqKey);
+
+              if (
+                !isSelected &&
+                !isCheckedKing &&
+                !legalMove &&
+                !blockedCapture &&
+                !isKnockbackImpact &&
+                !isCoral &&
+                !isSkillTarget &&
+                !isTelegraph
+              ) {
+                return <div key={sqKey} className="relative h-full w-full" />;
+              }
+
+              return (
+                <div
+                  key={sqKey}
+                  className="relative flex h-full w-full items-center justify-center"
+                >
+                  {/* Selected square highlight */}
+                  {isSelected && (
+                    <span
+                      className={
+                        isUvActive
+                          ? 'pointer-events-none absolute inset-0 bg-white/14 ring-1 ring-inset ring-white/35'
+                          : 'pointer-events-none absolute inset-0 bg-[#f6f669]/65'
+                      }
+                    />
+                  )}
+
+                  {/* Red Check Glow */}
+                  {isCheckedKing && (
+                    <span
+                      className="pointer-events-none absolute inset-0"
+                      style={{
+                        background:
+                          'radial-gradient(circle, rgba(239,68,68,0.92) 0%, rgba(220,38,38,0.58) 55%, rgba(220,38,38,0) 78%)',
+                      }}
+                    />
+                  )}
+
+                  {/* Right-click Coral Highlight */}
+                  {isCoral && (
+                    <span className="pointer-events-none absolute inset-0 bg-[#eb6150]/75" />
+                  )}
+
+                  {/* Skill Valid Target & Hover Telegraph */}
+                  {isSkillTarget && !isTelegraph && (
+                    <span
+                      className={
+                        isUvActive && activeSkill?.skillId === 'hollow_purple'
+                          ? 'pointer-events-none absolute inset-0 bg-violet-500/10 ring-1 ring-inset ring-violet-300/22'
+                          : 'pointer-events-none absolute inset-0 bg-violet-500/25 ring-1 ring-inset ring-violet-300/65'
+                      }
+                    />
+                  )}
+                  {isTelegraph && (
+                    <span
+                      className={
+                        isUvActive && activeSkill?.skillId === 'hollow_purple'
+                          ? 'pointer-events-none absolute inset-0 bg-fuchsia-500/22 ring-1 ring-inset ring-fuchsia-200/45'
+                          : 'pointer-events-none absolute inset-0 bg-fuchsia-500/45 ring-2 ring-inset ring-fuchsia-200/90'
+                      }
+                    />
+                  )}
+
+                  {/* Legal Move Dot (empty) or Capture Ring (occupied, including attemptable anime captures) */}
+                  {(legalMove || blockedCapture) && !activeSkill && (
+                    pieceHere && pieceHere.color !== state.turn ? (
+                      <span
+                        className={
+                          isUvActive
+                            ? 'pointer-events-none absolute inset-[10%] rounded-full border-[3.5px] border-white/35'
+                            : 'pointer-events-none absolute inset-[6%] rounded-full border-[5px] border-black/22'
+                        }
+                      />
+                    ) : (
+                      <span
+                        className={
+                          isUvActive
+                            ? 'pointer-events-none h-[22%] w-[22%] rounded-full bg-white/32 ring-1 ring-black/25'
+                            : 'pointer-events-none h-[30%] w-[30%] rounded-full bg-black/22'
+                        }
+                      />
+                    )
+                  )}
+
+                  {/* Repel Barrier Shockwave on Rejected Capture Impact */}
+                  {isKnockbackImpact && (
+                    <span
+                      data-testid="knockback-barrier-ring"
+                      className={`pointer-events-none absolute inset-[-8%] animate-ping rounded-full border-[4px] ${
+                        knockbackImpactSquare?.heroId === 'gojo'
+                          ? 'border-sky-400 bg-sky-400/30 shadow-[0_0_24px_rgba(56,189,248,0.85)]'
+                          : 'border-amber-400 bg-amber-400/30 shadow-[0_0_24px_rgba(251,191,36,0.85)]'
+                      }`}
+                    />
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        );
+      })()}
+
+      {/* Serious Table Flip Ground Layer (z-25: strictly BELOW Saitama & all chess pieces) */}
+      {vfxList.some((v) => v.kind === 'table_flip') && (
+        <div className="pointer-events-none absolute inset-0 z-[25] overflow-hidden">
+          {vfxList
+            .filter((v) => v.kind === 'table_flip')
+            .map((vfx) => (
+              <SeriousTableFlipGroundVfx
+                key={`ground-${vfx.id}`}
+                vfx={vfx}
+                origin={sqCenter(vfx.originRow, vfx.originCol)}
+                flipped={flipped}
+              />
+            ))}
+        </div>
       )}
 
       {/* Animated Piece Layer (always GPU-smooth translate3d transitions) */}
@@ -614,14 +1067,44 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
         flipped={flipped}
         draggingPieceId={draggingPieceId}
         dragPosition={dragPos}
+        hiddenPieceIds={hiddenPieceIds}
+        suppressStunVisuals={suppressStunVisuals}
+        fadingStunPieceIds={fadingStunPieceIds}
+        piecePositionOverrides={piecePositionOverrides}
+        tremblingPieceIds={tremblingPieceIds}
+        flingingPieceIds={flingingPieceIds}
       />
 
-      {/* Arrows SVG Layer (User Orange Right-Drag Arrows + Game Review Best Move Green Arrow) */}
+      {/* Time Stop (ZA WARUDO!) board-only greyscale overlay over squares & pieces */}
+      {state.extraTurnsRemaining > 0 &&
+        state.timeStopSource !== 'unlimited_void' &&
+        !timeStopVisualDelayed && (
+        <div
+          data-testid="timestop-greyscale"
+          className="animate-za-warudo-greyscale pointer-events-none absolute inset-0 z-[35] border-4 border-amber-400/75"
+          style={{
+            backdropFilter: 'grayscale(1) contrast(1.08) brightness(0.92)',
+            WebkitBackdropFilter: 'grayscale(1) contrast(1.08) brightness(0.92)',
+            boxShadow: 'inset 0 0 42px rgba(234, 179, 8, 0.35)',
+          }}
+        />
+      )}
+
+      {/* Arrows SVG Layer (User Orange Right-Drag Arrows + Best Move Green Arrow + Threat Red Arrow) */}
       <svg
         viewBox="0 0 800 800"
         className="pointer-events-none absolute inset-0 z-40 h-full w-full"
         aria-hidden="true"
       >
+        {threatArrow &&
+          renderArrowSvg(
+            threatArrow.fromRow,
+            threatArrow.fromCol,
+            threatArrow.toRow,
+            threatArrow.toCol,
+            '#e04843',
+            'threat-arrow'
+          )}
         {bestMoveArrow &&
           renderArrowSvg(
             bestMoveArrow.fromRow,
@@ -636,6 +1119,57 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
         )}
       </svg>
 
+      {/* Chess.com-Style On-Board Move Quality Badge Layer (always above pieces & arrows, never blocks clicks) */}
+      {reviewMoveOverlay && showReviewBadge && (() => {
+        const dRow = flipped ? 7 - reviewMoveOverlay.toRow : reviewMoveOverlay.toRow;
+        const dCol = flipped ? 7 - reviewMoveOverlay.toCol : reviewMoveOverlay.toCol;
+        const isHovered =
+          hoverSq?.row === reviewMoveOverlay.toRow && hoverSq?.col === reviewMoveOverlay.toCol;
+        const nearRightEdge = dCol >= 6;
+        const nearTopEdge = dRow === 0;
+        return (
+          <div className="pointer-events-none absolute inset-0 z-[45]">
+            <div
+              data-testid="board-move-badge"
+              data-classification={reviewMoveOverlay.classification}
+              className="pointer-events-none absolute"
+              style={{
+                left: `${(dCol + 1) * 12.5}%`,
+                top: `${dRow * 12.5}%`,
+                width: 'clamp(20px, 4.1%, 28px)',
+                height: 'clamp(20px, 4.1%, 28px)',
+                transform: 'translate(-88%, 12%)',
+              }}
+            >
+              <MoveBadgeIcon
+                classification={reviewMoveOverlay.classification}
+                className="h-full w-full"
+              />
+            </div>
+
+            {isHovered && (
+              <div
+                data-testid="board-move-badge-tooltip"
+                className="pointer-events-none absolute whitespace-nowrap rounded-[5px] border border-white/15 bg-[#1d1b18]/95 px-2 py-1 text-[11px] font-bold text-white shadow-xl"
+                style={{
+                  left: `${(dCol + (nearRightEdge ? 0.15 : 0.92)) * 12.5}%`,
+                  top: `${(dRow + (nearTopEdge ? 0.92 : -0.05)) * 12.5}%`,
+                  transform: nearRightEdge
+                    ? nearTopEdge
+                      ? 'translate(-100%, 4px)'
+                      : 'translate(-100%, -100%)'
+                    : nearTopEdge
+                    ? 'translate(0%, 4px)'
+                    : 'translate(0%, -100%)',
+                }}
+              >
+                {reviewMoveOverlay.tooltip}
+              </div>
+            )}
+          </div>
+        );
+      })()}
+
       {/* Dedicated Anime & Requiem Ability VFX Layer */}
       {vfxList.length > 0 && (
         <div className="pointer-events-none absolute inset-0 z-50 overflow-hidden">
@@ -643,94 +1177,47 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
             const origin = sqCenter(vfx.originRow, vfx.originCol);
 
             if (vfx.kind === 'hollow_purple') {
-              const dir = vfx.direction ?? {
-                dr: Math.sign((vfx.targetRow ?? vfx.originRow) - vfx.originRow),
-                dc: Math.sign((vfx.targetCol ?? vfx.originCol) - vfx.originCol),
-              };
-              const sDr = (flipped ? -1 : 1) * dir.dr;
-              const sDc = (flipped ? -1 : 1) * dir.dc;
-              const angle = (Math.atan2(sDr, sDc) * 180) / Math.PI;
-              const raySquares = vfx.squares ?? [];
-              let beamLenPct = 120;
-              if (raySquares.length > 0) {
-                const lastSq = raySquares[raySquares.length - 1];
-                const endPt = sqCenter(lastSq.row, lastSq.col);
-                beamLenPct = (Math.hypot(endPt.x - origin.x, endPt.y - origin.y) / 800) * 100 + 6.25;
-              }
               return (
-                <React.Fragment key={vfx.id}>
-                  {/* Subtle violet impact flash along each vaporized square */}
-                  {raySquares.map((sq, i) => {
-                    const dR = flipped ? 7 - sq.row : sq.row;
-                    const dC = flipped ? 7 - sq.col : sq.col;
-                    return (
-                      <div
-                        key={`${vfx.id}-sq-${i}`}
-                        className="animate-shockwave absolute rounded-sm"
-                        style={{
-                          left: `${dC * 12.5}%`,
-                          top: `${dR * 12.5}%`,
-                          width: '12.5%',
-                          height: '12.5%',
-                          backgroundColor: 'rgba(168, 85, 247, 0.42)',
-                        }}
-                      />
-                    );
-                  })}
-                  {/* Outer rotated wrapper (never animated, preserves exact firing angle) */}
-                  <div
-                    data-testid="hollow-purple-beam"
-                    data-angle={Math.round(angle)}
-                    className="absolute"
-                    style={{
-                      left: `${(origin.x / 800) * 100}%`,
-                      top: `${(origin.y / 800) * 100 - 4.5}%`,
-                      width: `${beamLenPct}%`,
-                      height: '9%',
-                      transform: `rotate(${angle}deg)`,
-                      transformOrigin: '0% 50%',
-                    }}
-                  >
-                    <div
-                      className="animate-hollow-purple h-full w-full origin-left rounded-full"
-                      style={{
-                        background:
-                          'linear-gradient(90deg, #ffffff 0%, #e9d5ff 12%, #a855f7 48%, #7e22ce 85%, rgba(126,34,206,0.2) 100%)',
-                        boxShadow: '0 0 28px #a855f7, 0 0 56px #7e22ce',
-                      }}
-                    />
-                  </div>
-                  {/* Glowing Hollow Purple origin core at Gojo's square */}
-                  <div
-                    className="animate-shockwave absolute rounded-full"
-                    style={{
-                      left: `${(origin.x / 800) * 100 - 5.5}%`,
-                      top: `${(origin.y / 800) * 100 - 5.5}%`,
-                      width: '11%',
-                      height: '11%',
-                      background:
-                        'radial-gradient(circle, #ffffff 0%, #d8b4fe 45%, rgba(126,34,206,0) 75%)',
-                      boxShadow: '0 0 24px #c084fc',
-                    }}
-                  />
-                </React.Fragment>
+                <HollowPurpleVfx
+                  key={vfx.id}
+                  vfx={vfx}
+                  origin={origin}
+                  flipped={flipped}
+                  sqCenter={sqCenter}
+                />
               );
             }
 
             if (vfx.kind === 'za_warudo') {
               return (
-                <div
-                  key={vfx.id}
-                  className="animate-za-warudo absolute rounded-full border-4 border-amber-300"
-                  style={{
-                    left: `${(origin.x / 800) * 100 - 25}%`,
-                    top: `${(origin.y / 800) * 100 - 25}%`,
-                    width: '50%',
-                    height: '50%',
-                    background:
-                      'radial-gradient(circle, rgba(250,204,21,0.45) 0%, rgba(15,23,42,0.55) 70%, transparent 100%)',
-                  }}
-                />
+                <React.Fragment key={vfx.id}>
+                  {/* Board-only rainbow color inversion & prismatic chromatic overlay */}
+                  <div
+                    data-testid="za-warudo-rainbow"
+                    className="animate-za-warudo-backdrop absolute inset-0"
+                    style={{
+                      background:
+                        'conic-gradient(from 0deg at 50% 50%, rgba(255,0,85,0.28), rgba(255,140,0,0.26), rgba(255,238,0,0.24), rgba(0,230,118,0.26), rgba(0,200,255,0.28), rgba(110,80,255,0.28), rgba(225,50,255,0.28), rgba(255,0,85,0.28))',
+                    }}
+                  />
+                  {/* Expanding prismatic rainbow shockwave ring centered on DIO */}
+                  <div
+                    className="animate-za-warudo-rainbow absolute rounded-full"
+                    style={{
+                      left: `${(origin.x / 800) * 100}%`,
+                      top: `${(origin.y / 800) * 100}%`,
+                      width: '56%',
+                      height: '56%',
+                      background:
+                        'conic-gradient(from 0deg, #ff004c, #ff8800, #ffee00, #00e676, #00c8ff, #6366f1, #d946ef, #ff004c)',
+                      WebkitMaskImage:
+                        'radial-gradient(circle, transparent 52%, rgba(0,0,0,0.95) 68%, rgba(0,0,0,0.6) 86%, transparent 100%)',
+                      maskImage:
+                        'radial-gradient(circle, transparent 52%, rgba(0,0,0,0.95) 68%, rgba(0,0,0,0.6) 86%, transparent 100%)',
+                      filter: 'blur(2px) saturate(1.8)',
+                    }}
+                  />
+                </React.Fragment>
               );
             }
 
@@ -745,24 +1232,158 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
               );
             }
 
-            if (vfx.kind === 'road_roller' && vfx.squares && vfx.squares.length > 0) {
-              const minR = Math.min(...vfx.squares.map((s) => (flipped ? 7 - s.row : s.row)));
-              const minC = Math.min(...vfx.squares.map((s) => (flipped ? 7 - s.col : s.col)));
+            if (vfx.kind === 'unlimited_void') {
+              // All Unlimited Void effects live strictly below chess pieces in UnlimitedVoidDomainLayer (z-10)
+              return null;
+            }
+
+            if (vfx.kind === 'malevolent_shrine') {
               return (
-                <div
+                <MalevolentShrineActivation
                   key={vfx.id}
-                  className="animate-road-roller absolute flex items-center justify-center rounded-md border-2 border-amber-300 bg-amber-500/75 text-center shadow-[0_0_24px_rgba(245,158,11,0.9)]"
-                  style={{
-                    left: `${minC * 12.5}%`,
-                    top: `${minR * 12.5}%`,
-                    width: '25%',
-                    height: '25%',
-                  }}
-                >
-                  <span className="text-xs font-extrabold tracking-tight text-slate-950">
-                    ROAD ROLLER!
-                  </span>
-                </div>
+                  vfx={vfx}
+                  origin={origin}
+                  flipped={flipped}
+                />
+              );
+            }
+
+            if (vfx.kind === 'malevolent_shrine_slash') {
+              return (
+                <MalevolentShrineTurnSlashVfx
+                  key={vfx.id}
+                  vfx={vfx}
+                  flipped={flipped}
+                />
+              );
+            }
+
+            if (vfx.kind === 'serious_punch') {
+              return (
+                <SeriousPunchVfx
+                  key={vfx.id}
+                  vfx={vfx}
+                  origin={origin}
+                  flipped={flipped}
+                />
+              );
+            }
+
+            if (vfx.kind === 'table_flip') {
+              return (
+                <SeriousTableFlipVfx
+                  key={vfx.id}
+                  vfx={vfx}
+                  flipped={flipped}
+                  lightColor={skin.light}
+                  darkColor={skin.dark}
+                />
+              );
+            }
+
+            if (vfx.kind === 'saitama_normal_punch') {
+              const target = sqCenter(
+                vfx.targetRow ?? vfx.originRow,
+                vfx.targetCol ?? vfx.originCol
+              );
+              return (
+                <SaitamaNormalPunchVfx
+                  key={vfx.id}
+                  vfx={vfx}
+                  origin={origin}
+                  target={target}
+                />
+              );
+            }
+
+            if (vfx.kind === 'saitama_dash') {
+              const target = sqCenter(
+                vfx.targetRow ?? vfx.originRow,
+                vfx.targetCol ?? vfx.originCol
+              );
+              return (
+                <SaitamaSonicDashVfx
+                  key={vfx.id}
+                  origin={origin}
+                  target={target}
+                />
+              );
+            }
+
+            if (vfx.kind === 'gojo_move') {
+              const target = sqCenter(
+                vfx.targetRow ?? vfx.originRow,
+                vfx.targetCol ?? vfx.originCol
+              );
+              return <GojoMoveVfx key={vfx.id} origin={origin} target={target} />;
+            }
+
+            if (vfx.kind === 'gojo_capture') {
+              const target = sqCenter(
+                vfx.targetRow ?? vfx.originRow,
+                vfx.targetCol ?? vfx.originCol
+              );
+              return <GojoCaptureVfx key={vfx.id} origin={origin} target={target} />;
+            }
+
+            if (vfx.kind === 'sukuna_move') {
+              const target = sqCenter(
+                vfx.targetRow ?? vfx.originRow,
+                vfx.targetCol ?? vfx.originCol
+              );
+              return <SukunaMoveVfx key={vfx.id} origin={origin} target={target} />;
+            }
+
+            if (vfx.kind === 'sukuna_capture') {
+              const target = sqCenter(
+                vfx.targetRow ?? vfx.originRow,
+                vfx.targetCol ?? vfx.originCol
+              );
+              return <SukunaCaptureVfx key={vfx.id} target={target} />;
+            }
+
+            if (vfx.kind === 'dio_timeskip_move') {
+              const target = sqCenter(
+                vfx.targetRow ?? vfx.originRow,
+                vfx.targetCol ?? vfx.originCol
+              );
+              return <DioTimeSkipMoveVfx key={vfx.id} origin={origin} target={target} />;
+            }
+
+            if (vfx.kind === 'dio_capture') {
+              const target = sqCenter(
+                vfx.targetRow ?? vfx.originRow,
+                vfx.targetCol ?? vfx.originCol
+              );
+              return <DioCaptureVfx key={vfx.id} origin={origin} target={target} />;
+            }
+
+            if (vfx.kind === 'road_roller' && vfx.squares && vfx.squares.length > 0) {
+              return (
+                <RoadRollerVfx
+                  key={vfx.id}
+                  vfx={vfx}
+                  origin={origin}
+                  flipped={flipped}
+                  pieceSkin={pieceSkin}
+                />
+              );
+            }
+
+            if (vfx.kind === 'cleave') {
+              const target = sqCenter(
+                vfx.targetRow ?? vfx.squares?.[0]?.row ?? vfx.originRow,
+                vfx.targetCol ?? vfx.squares?.[0]?.col ?? vfx.originCol
+              );
+              return (
+                <CleaveVfx
+                  key={vfx.id}
+                  vfx={vfx}
+                  origin={origin}
+                  target={target}
+                  flipped={flipped}
+                  pieceSkin={pieceSkin}
+                />
               );
             }
 

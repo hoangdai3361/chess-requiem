@@ -1,7 +1,12 @@
 import React from 'react';
-import { scoreToNumericCp } from '../engine/gameReview';
-import { GameReviewReport, MoveClassification } from '../engine/types';
-import { Award, BarChart3, ChevronLeft, ChevronRight, Sparkles, X } from 'lucide-react';
+import {
+  MOVE_CLASSIFICATION_META,
+  MOVE_CLASSIFICATION_ORDER,
+  scoreToNumericCp,
+} from '../engine/gameReview';
+import { GameReviewReport } from '../engine/types';
+import { MoveBadgeIcon } from './MoveBadgeIcon';
+import { Award, BarChart3, ChevronLeft, ChevronRight, Play, Sparkles, X } from 'lucide-react';
 
 interface GameReviewModalProps {
   open: boolean;
@@ -10,33 +15,9 @@ interface GameReviewModalProps {
   report: GameReviewReport | null;
   selectedPly: number | null;
   onSelectPly: (ply: number) => void;
+  onStartCoachReview: () => void;
   onClose: () => void;
 }
-
-const CLASS_META: Record<
-  MoveClassification,
-  { label: string; symbol: string; color: string; bg: string }
-> = {
-  brilliant: { label: 'Brilliant', symbol: '!!', color: '#26c2a3', bg: 'rgba(38, 194, 163, 0.16)' },
-  great: { label: 'Great', symbol: '!', color: '#5c8bb0', bg: 'rgba(92, 139, 176, 0.16)' },
-  best: { label: 'Best', symbol: '★', color: '#81b64c', bg: 'rgba(129, 182, 76, 0.16)' },
-  excellent: { label: 'Excellent', symbol: '✓', color: '#96bc4b', bg: 'rgba(150, 188, 75, 0.14)' },
-  good: { label: 'Good', symbol: '○', color: '#a3b18a', bg: 'rgba(163, 177, 138, 0.12)' },
-  inaccuracy: { label: 'Inaccuracy', symbol: '?!', color: '#f0c15c', bg: 'rgba(240, 193, 92, 0.16)' },
-  mistake: { label: 'Mistake', symbol: '?', color: '#e6912c', bg: 'rgba(230, 145, 44, 0.16)' },
-  blunder: { label: 'Blunder', symbol: '??', color: '#ca3431', bg: 'rgba(202, 52, 49, 0.18)' },
-};
-
-const CLASS_ORDER: MoveClassification[] = [
-  'brilliant',
-  'great',
-  'best',
-  'excellent',
-  'good',
-  'inaccuracy',
-  'mistake',
-  'blunder',
-];
 
 export const GameReviewModal: React.FC<GameReviewModalProps> = ({
   open,
@@ -45,6 +26,7 @@ export const GameReviewModal: React.FC<GameReviewModalProps> = ({
   report,
   selectedPly,
   onSelectPly,
+  onStartCoachReview,
   onClose,
 }) => {
   if (!open) return null;
@@ -67,7 +49,6 @@ export const GameReviewModal: React.FC<GameReviewModalProps> = ({
   const points = (report?.moves ?? []).map((m, idx, arr) => {
     const x = arr.length <= 1 ? graphW / 2 : (idx / (arr.length - 1)) * graphW;
     const cp = Math.max(-1000, Math.min(1000, scoreToNumericCp(m.evalAfter)));
-    // +1000 => y = 6 (top), 0 => y = 60, -1000 => y = 114 (bottom)
     const y = graphH / 2 - (cp / 1000) * (graphH / 2 - 8);
     return { x, y, move: m };
   });
@@ -125,6 +106,19 @@ export const GameReviewModal: React.FC<GameReviewModalProps> = ({
             </div>
           ) : report ? (
             <>
+              {/* Start Interactive Coach Review CTA */}
+              {report.moves.length > 0 && (
+                <button
+                  type="button"
+                  data-testid="start-coach-review-btn"
+                  onClick={onStartCoachReview}
+                  className="btn-chess-green flex w-full items-center justify-center gap-2 rounded-[6px] py-3 text-sm font-extrabold"
+                >
+                  <Play className="h-4 w-4 fill-current" />
+                  Start Coach Review
+                </button>
+              )}
+
               {/* Accuracy & Estimated Rating Header */}
               <div className="grid grid-cols-2 gap-3">
                 <div className="rounded-[6px] border border-white/10 bg-[#211f1c] p-3 text-center">
@@ -167,11 +161,8 @@ export const GameReviewModal: React.FC<GameReviewModalProps> = ({
                     role="img"
                     aria-label="Interactive evaluation chart"
                   >
-                    {/* Black region background */}
                     <rect x="0" y="0" width={graphW} height={graphH} fill="#262421" />
-                    {/* White advantage fill under curve */}
                     <path d={areaPath} fill="rgba(241, 241, 241, 0.22)" />
-                    {/* Center equal line */}
                     <line
                       x1="0"
                       y1={graphH / 2}
@@ -180,12 +171,10 @@ export const GameReviewModal: React.FC<GameReviewModalProps> = ({
                       stroke="rgba(255,255,255,0.2)"
                       strokeDasharray="4 4"
                     />
-                    {/* Eval line */}
                     <path d={linePath} fill="none" stroke="#f1f1f1" strokeWidth="2.2" />
-                    {/* Clickable move nodes */}
                     {points.map((pt, i) => {
                       const isSel = i === activeIndex;
-                      const meta = CLASS_META[pt.move.classification];
+                      const meta = MOVE_CLASSIFICATION_META[pt.move.classification];
                       return (
                         <g
                           key={pt.move.ply}
@@ -215,15 +204,7 @@ export const GameReviewModal: React.FC<GameReviewModalProps> = ({
                 {activeMove && (
                   <div className="mt-2.5 flex items-center justify-between rounded bg-[#2c2926] px-3 py-2 text-xs">
                     <div className="flex items-center gap-2">
-                      <span
-                        className="font-mono-tabular inline-flex h-6 min-w-[26px] items-center justify-center rounded px-1.5 font-extrabold"
-                        style={{
-                          color: CLASS_META[activeMove.classification].color,
-                          backgroundColor: CLASS_META[activeMove.classification].bg,
-                        }}
-                      >
-                        {CLASS_META[activeMove.classification].symbol}
-                      </span>
+                      <MoveBadgeIcon classification={activeMove.classification} size={22} />
                       <div>
                         <span className="font-mono-tabular font-bold text-white">
                           {activeMove.moveNumber}
@@ -231,9 +212,9 @@ export const GameReviewModal: React.FC<GameReviewModalProps> = ({
                         </span>
                         <span
                           className="ml-2 font-semibold"
-                          style={{ color: CLASS_META[activeMove.classification].color }}
+                          style={{ color: MOVE_CLASSIFICATION_META[activeMove.classification].color }}
                         >
-                          {CLASS_META[activeMove.classification].label}
+                          {MOVE_CLASSIFICATION_META[activeMove.classification].label}
                         </span>
                       </div>
                     </div>
@@ -268,7 +249,7 @@ export const GameReviewModal: React.FC<GameReviewModalProps> = ({
                 )}
               </div>
 
-              {/* Classification Breakdown Table */}
+              {/* 10-Tier Classification Breakdown Table */}
               <div className="rounded-[6px] border border-white/8 bg-[#211f1c] p-3">
                 <div className="mb-2 grid grid-cols-[1fr_auto_1fr] items-center text-[11px] font-bold text-[#9e9b96]">
                   <span className="text-left">White</span>
@@ -276,8 +257,8 @@ export const GameReviewModal: React.FC<GameReviewModalProps> = ({
                   <span className="text-right">Black</span>
                 </div>
                 <div className="space-y-1">
-                  {CLASS_ORDER.map((cls) => {
-                    const meta = CLASS_META[cls];
+                  {MOVE_CLASSIFICATION_ORDER.map((cls) => {
+                    const meta = MOVE_CLASSIFICATION_META[cls];
                     return (
                       <div
                         key={cls}
@@ -289,14 +270,9 @@ export const GameReviewModal: React.FC<GameReviewModalProps> = ({
                         >
                           {report.whiteCounts[cls]}
                         </span>
-                        <div className="flex items-center gap-1.5">
-                          <span
-                            className="font-mono-tabular inline-flex h-5 min-w-[22px] items-center justify-center rounded text-[11px] font-extrabold"
-                            style={{ color: meta.color, backgroundColor: meta.bg }}
-                          >
-                            {meta.symbol}
-                          </span>
-                          <span className="w-20 text-center font-medium text-[#d6d3cd]">
+                        <div className="flex items-center gap-2">
+                          <MoveBadgeIcon classification={cls} size={18} />
+                          <span className="w-20 text-left font-medium text-[#d6d3cd]">
                             {meta.label}
                           </span>
                         </div>
@@ -317,7 +293,7 @@ export const GameReviewModal: React.FC<GameReviewModalProps> = ({
                 <div className="rounded-[6px] border border-white/8 bg-[#211f1c] p-2">
                   <div className="max-h-40 space-y-0.5 overflow-y-auto">
                     {report.moves.map((m) => {
-                      const meta = CLASS_META[m.classification];
+                      const meta = MOVE_CLASSIFICATION_META[m.classification];
                       const active = m.ply === selectedPly;
                       return (
                         <button
@@ -328,21 +304,24 @@ export const GameReviewModal: React.FC<GameReviewModalProps> = ({
                             active ? 'bg-[#3c3935] text-white' : 'text-[#d6d3cd] hover:bg-[#2d2a27]'
                           }`}
                         >
-                          <span className="font-mono-tabular font-semibold">
-                            {m.moveNumber}
-                            {m.mover === 'w' ? '.' : '...'} {m.san}
-                          </span>
                           <div className="flex items-center gap-2">
-                            {m.bestMoveUci && m.classification !== 'best' && (
+                            <MoveBadgeIcon classification={m.classification} size={16} />
+                            <span className="font-mono-tabular font-semibold">
+                              {m.moveNumber}
+                              {m.mover === 'w' ? '.' : '...'} {m.san}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            {m.bestMoveSan && meta.isError && (
                               <span className="font-mono-tabular text-[10px] text-[#81b64c]">
-                                Best: {m.bestMoveUci}
+                                Best: {m.bestMoveSan}
                               </span>
                             )}
                             <span
                               className="font-mono-tabular rounded px-1.5 py-0.5 text-[10px] font-bold"
                               style={{ color: meta.color, backgroundColor: meta.bg }}
                             >
-                              {meta.symbol} {meta.label}
+                              {meta.label}
                             </span>
                           </div>
                         </button>

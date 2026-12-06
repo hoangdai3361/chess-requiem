@@ -142,12 +142,18 @@ export function evaluateVariantPosition(state: GameState): number {
       score += sign * 320;
     } else if (zone.type === 'malevolent_shrine') {
       score += sign * 240;
+      const isThirdMove = zone.remainingEnemyTurns <= 1;
       // Extra threat for enemy pieces near shrine
       for (const p of state.pieces) {
         if (
           p.color !== zone.owner &&
           p.type !== 'k' &&
           !isSaitama(p) &&
+          !(
+            isThirdMove &&
+            p.tier !== 'anime' &&
+            (p.type === 'r' || p.type === 'q' || p.type === 'b' || p.type === 'n')
+          ) &&
           chebyshevDist(p.row, p.col, zone.centerRow, zone.centerCol) <= zone.radius
         ) {
           score += sign * 180;
