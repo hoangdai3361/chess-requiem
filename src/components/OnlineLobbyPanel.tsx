@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertCircle,
   Check,
@@ -22,11 +22,15 @@ import {
   X,
 } from 'lucide-react';
 import { Color, PieceSkinId } from '../engine/types';
+import { subscribeCachedProfileNotice } from '../multiplayer/account';
 import { normalizeRoomCode } from '../multiplayer/modes';
 import { FriendRequestEntry } from '../multiplayer/players';
+import { setOnlineLobbyPresenceActive } from '../multiplayer/presence';
 import {
   ChatMessageEntry,
+  getAvailableOnlineTimeControls,
   isAdminUsername,
+  normalizeOnlineTimeControl,
   ONLINE_MODE_BY_ID,
   ONLINE_MODE_LIST,
   ONLINE_TIME_CONTROLS,
@@ -78,6 +82,8 @@ interface OnlineLobbyPanelProps {
   onChangeHostColorChoice: (choice: Color | 'random') => void;
   onStartPrivateRoomMatch: (hostColorChoice: Color | 'random') => Promise<void>;
   onJoinPrivateRoom: (roomCode: string) => Promise<void>;
+  onSendRoomInviteByUsername?: (rawUsername: string) => Promise<void>;
+  onCreateAndInviteByUsername?: (rawUsername: string) => Promise<void>;
   roomChatMessages: ChatMessageEntry[];
   onSendRoomChat: (text: string) => Promise<void>;
   // Active online match
@@ -94,6 +100,8 @@ interface OnlineLobbyPanelProps {
   // Feedback
   lobbyError: string | null;
   onClearLobbyError: () => void;
+  capacityFullNotice?: string | null;
+  onPlayOfflineStockfish?: () => void;
 }
 
 export const OnlineLobbyPanel: React.FC<OnlineLobbyPanelProps> = ({
@@ -131,6 +139,8 @@ export const OnlineLobbyPanel: React.FC<OnlineLobbyPanelProps> = ({
   onChangeHostColorChoice,
   onStartPrivateRoomMatch,
   onJoinPrivateRoom,
+  onSendRoomInviteByUsername,
+  onCreateAndInviteByUsername,
   roomChatMessages,
   onSendRoomChat,
   activeMatch,
@@ -145,12 +155,30 @@ export const OnlineLobbyPanel: React.FC<OnlineLobbyPanelProps> = ({
   onLeaveOnlineMatch,
   lobbyError,
   onClearLobbyError,
+  capacityFullNotice,
+  onPlayOfflineStockfish,
 }) => {
   const [joinCodeInput, setJoinCodeInput] = useState('');
   const [joiningRoom, setJoiningRoom] = useState(false);
   const [startingMatch, setStartingMatch] = useState(false);
   const [copiedType, setCopiedType] = useState<'code' | 'link' | null>(null);
   const [friendBusyUid, setFriendBusyUid] = useState<string | null>(null);
+  const [inviteUsernameInput, setInviteUsernameInput] = useState('');
+  const [sendingInvite, setSendingInvite] = useState(false);
+  const [cachedProfileNotice, setCachedProfileNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    setOnlineLobbyPresenceActive(true);
+    return () => {
+      setOnlineLobbyPresenceActive(false);
+    };
+  }, []);
+
+  useEffect(() => {
+    return subscribeCachedProfileNotice((notice) => {
+      setCachedProfileNotice(notice);
+    });
+  }, []);
 
   const renderCompactFriendAction = (targetUid?: string | null, targetName?: string | null) => {
     if (!profile || !targetUid || !targetName || targetUid === profile.uid) {
@@ -238,7 +266,7 @@ export const OnlineLobbyPanel: React.FC<OnlineLobbyPanelProps> = ({
   };
 
   // Active Match Controls View
-  if (activeMatch && myOnlineColor) {
+  if (activeMatch && myOnlineColor && !hostedRoom) {
     const modeMeta = ONLINE_MODE_BY_ID[activeMatch.mode];
     const oppColor: Color = myOnlineColor === 'w' ? 'b' : 'w';
     const opponent = activeMatch.players[oppColor];
@@ -253,6 +281,16 @@ export const OnlineLobbyPanel: React.FC<OnlineLobbyPanelProps> = ({
 
     return (
       <div className="space-y-4 p-4">
+        {cachedProfileNotice && (
+          <div
+            data-testid="cached-profile-notice"
+            className="flex items-center gap-2 rounded-[6px] border border-amber-400/35 bg-amber-500/10 px-3 py-2 text-xs font-semibold text-amber-200"
+          >
+            <AlertCircle className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+            <span>{cachedProfileNotice}</span>
+          </div>
+        )}
+
         {/* Live Online Match Header */}
         <div className="space-y-2 rounded-[6px] border border-[#81b64c]/35 bg-[#211f1c] p-3.5">
           <div className="flex items-center justify-between">
@@ -470,6 +508,40 @@ export const OnlineLobbyPanel: React.FC<OnlineLobbyPanelProps> = ({
         ) : null}
       </div>
 
+      {/* Non-blocking 100-slot Spark RTDB capacity notice */}
+      {capacityFullNotice && (
+        <div
+          data-testid="rtdb-capacity-banner"
+          role="status"
+          className="flex flex-col gap-2 rounded-[6px] border border-amber-400/45 bg-amber-500/15 px-3 py-2.5 text-xs font-semibold text-amber-100"
+        >
+          <div className="flex items-start gap-2">
+            <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-300" />
+            <span>{capacityFullNotice}</span>
+          </div>
+          {onPlayOfflineStockfish && (
+            <button
+              type="button"
+              onClick={onPlayOfflineStockfish}
+              className="self-start rounded-[4px] border border-amber-300/35 bg-[#262421] px-2.5 py-1 text-[11px] font-bold text-amber-200 transition-colors hover:bg-[#34312d] hover:text-white"
+            >
+              Play Stockfish 19 Offline
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Non-blocking cached profile notice on quota/network fallback */}
+      {cachedProfileNotice && (
+        <div
+          data-testid="cached-profile-notice"
+          className="flex items-center gap-2 rounded-[6px] border border-amber-400/35 bg-amber-500/10 px-3 py-2 text-xs font-semibold text-amber-200"
+        >
+          <AlertCircle className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+          <span>{cachedProfileNotice}</span>
+        </div>
+      )}
+
       {/* Inline error */}
       {lobbyError && (
         <div className="flex items-start justify-between gap-2 rounded-[6px] border border-red-500/35 bg-red-500/10 px-3 py-2 text-xs text-red-200">
@@ -490,7 +562,10 @@ export const OnlineLobbyPanel: React.FC<OnlineLobbyPanelProps> = ({
         (() => {
           const roomDoc = hostedRoom.doc;
           const roomMode = roomDoc?.mode ?? selectedMode;
-          const roomTime = roomDoc?.timeControl ?? selectedTimeControl;
+          const roomTime = normalizeOnlineTimeControl(
+            roomMode,
+            roomDoc?.timeControl ?? selectedTimeControl
+          );
           const modeMeta = ONLINE_MODE_BY_ID[roomMode];
           const tcLabel =
             ONLINE_TIME_CONTROLS.find((tc) => tc.seconds === roomTime)?.shortLabel ?? '5m';
@@ -575,6 +650,50 @@ export const OnlineLobbyPanel: React.FC<OnlineLobbyPanelProps> = ({
                     )}
                   </button>
 
+                  {isHost && onSendRoomInviteByUsername && (
+                    <div className="space-y-1.5 border-t border-white/10 pt-2">
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="font-bold text-[#e7e5e2]">Send Match Invite</span>
+                        {roomDoc?.invitedDisplayName && (
+                          <span className="rounded bg-[#81b64c]/20 px-1.5 py-0.5 text-[10px] font-bold text-[#a7df6e]">
+                            Invited: {roomDoc.invitedDisplayName}
+                          </span>
+                        )}
+                      </div>
+                      <form
+                        onSubmit={async (e) => {
+                          e.preventDefault();
+                          const trimmed = inviteUsernameInput.trim();
+                          if (!trimmed || sendingInvite) return;
+                          setSendingInvite(true);
+                          try {
+                            await onSendRoomInviteByUsername(trimmed);
+                            setInviteUsernameInput('');
+                          } finally {
+                            setSendingInvite(false);
+                          }
+                        }}
+                        className="flex items-center gap-1.5"
+                      >
+                        <input
+                          type="text"
+                          value={inviteUsernameInput}
+                          onChange={(e) => setInviteUsernameInput(e.target.value)}
+                          placeholder="Enter friend's username…"
+                          className="min-w-0 flex-1 rounded-[5px] border border-white/12 bg-[#161513] px-2.5 py-1.5 text-xs font-semibold text-white placeholder-[#76736e] focus:border-[#81b64c] focus:outline-none"
+                        />
+                        <button
+                          type="submit"
+                          disabled={sendingInvite || !inviteUsernameInput.trim()}
+                          className="btn-chess-green flex shrink-0 items-center gap-1 rounded-[5px] px-2.5 py-1.5 text-xs font-bold disabled:opacity-50"
+                        >
+                          <UserPlus className="h-3.5 w-3.5" />
+                          <span>{sendingInvite ? 'Sending…' : 'Invite'}</span>
+                        </button>
+                      </form>
+                    </div>
+                  )}
+
                   <p className="text-[11px] leading-snug text-[#9e9b96]">
                     Once your friend joins, you can customize starting pieces on the board before starting.
                   </p>
@@ -619,31 +738,7 @@ export const OnlineLobbyPanel: React.FC<OnlineLobbyPanelProps> = ({
                       data-testid="room-host-customizer"
                       className="space-y-3 rounded-[6px] border border-[#81b64c]/30 bg-[#1a1816] p-3"
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-extrabold text-[#a7df6e]">
-                          Customize Starting Pieces
-                        </span>
-                        <span className="font-mono-tabular rounded bg-[#2a2723] px-1.5 py-0.5 text-[10px] font-bold text-[#e7e5e2]">
-                          {customPieces.length} pcs
-                        </span>
-                      </div>
-                      <p className="text-[11px] leading-snug text-[#9e9b96]">
-                        Click board squares to place pieces, drag to move, or right-click to remove. Changes sync live to {roomDoc?.guestDisplayName}.
-                      </p>
-
-                      <PiecePaletteControls
-                        brush={roomBrush}
-                        onSelectBrush={onSelectRoomBrush}
-                        editorTurn={customTurn}
-                        onChangeEditorTurn={onRoomChangeTurn}
-                        pieceSkin={pieceSkin}
-                        onClearBoard={onRoomClearBoard}
-                        onDefaultSetup={onRoomDefaultSetup}
-                        onMirrorArmy={onRoomMirrorArmy}
-                        defaultLabel="Reset Pieces"
-                      />
-
-                      {/* Host Color Selection */}
+                      {/* Host Color Selection & Primary Start Match CTA at top */}
                       <div className="flex items-center justify-between rounded-[6px] border border-white/8 bg-[#211f1c] px-3 py-2 text-xs">
                         <span className="font-semibold text-[#b8b5b0]">Your Color</span>
                         <div className="flex gap-1">
@@ -693,6 +788,32 @@ export const OnlineLobbyPanel: React.FC<OnlineLobbyPanelProps> = ({
                         <Play className="h-4 w-4 fill-current" />
                         {startingMatch ? 'Starting Match…' : 'Start Match'}
                       </button>
+
+                      <div className="border-t border-white/10 pt-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-extrabold text-[#a7df6e]">
+                            Customize Starting Pieces
+                          </span>
+                          <span className="font-mono-tabular rounded bg-[#2a2723] px-1.5 py-0.5 text-[10px] font-bold text-[#e7e5e2]">
+                            {customPieces.length} pcs
+                          </span>
+                        </div>
+                        <p className="mt-1 mb-2.5 text-[11px] leading-snug text-[#9e9b96]">
+                          Click board squares to place pieces, drag to move, or right-click to remove. Changes sync live to {roomDoc?.guestDisplayName}.
+                        </p>
+
+                        <PiecePaletteControls
+                          brush={roomBrush}
+                          onSelectBrush={onSelectRoomBrush}
+                          editorTurn={customTurn}
+                          onChangeEditorTurn={onRoomChangeTurn}
+                          pieceSkin={pieceSkin}
+                          onClearBoard={onRoomClearBoard}
+                          onDefaultSetup={onRoomDefaultSetup}
+                          onMirrorArmy={onRoomMirrorArmy}
+                          defaultLabel="Reset Pieces"
+                        />
+                      </div>
                     </div>
                   ) : (
                     <div
@@ -800,23 +921,36 @@ export const OnlineLobbyPanel: React.FC<OnlineLobbyPanelProps> = ({
           {/* Time Control Selector */}
           <div className="space-y-1.5">
             <span className="block text-xs font-semibold text-[#b8b5b0]">Time Control</span>
-            <div className="grid grid-cols-4 gap-1 rounded-[6px] bg-[#211f1c] p-1">
-              {ONLINE_TIME_CONTROLS.map((tc) => (
-                <button
-                  key={tc.seconds}
-                  type="button"
-                  disabled={isSearching}
-                  onClick={() => onSelectTimeControl(tc.seconds)}
-                  className={`font-mono-tabular rounded-[4px] py-1.5 text-xs font-bold transition-colors disabled:opacity-50 ${
-                    selectedTimeControl === tc.seconds
-                      ? 'bg-[#81b64c] text-white'
-                      : 'text-[#9e9b96] hover:bg-[#302e2b] hover:text-white'
+            {(() => {
+              const availableTimeControls = getAvailableOnlineTimeControls(selectedMode);
+              const effectiveTimeControl = normalizeOnlineTimeControl(
+                selectedMode,
+                selectedTimeControl
+              );
+              return (
+                <div
+                  className={`grid gap-1 rounded-[6px] bg-[#211f1c] p-1 ${
+                    availableTimeControls.length === 1 ? 'grid-cols-1' : 'grid-cols-4'
                   }`}
                 >
-                  {tc.shortLabel}
-                </button>
-              ))}
-            </div>
+                  {availableTimeControls.map((tc) => (
+                    <button
+                      key={tc.seconds}
+                      type="button"
+                      disabled={isSearching}
+                      onClick={() => onSelectTimeControl(tc.seconds)}
+                      className={`font-mono-tabular rounded-[4px] py-1.5 text-xs font-bold transition-colors disabled:opacity-50 ${
+                        effectiveTimeControl === tc.seconds
+                          ? 'bg-[#81b64c] text-white'
+                          : 'text-[#9e9b96] hover:bg-[#302e2b] hover:text-white'
+                      }`}
+                    >
+                      {tc.shortLabel}
+                    </button>
+                  ))}
+                </div>
+              );
+            })()}
           </div>
 
           {/* Quick Match Section */}
@@ -886,6 +1020,43 @@ export const OnlineLobbyPanel: React.FC<OnlineLobbyPanelProps> = ({
               <Sparkles className="h-3.5 w-3.5 text-amber-400" />
               Create Private Room ({ONLINE_MODE_BY_ID[selectedMode].shortName})
             </button>
+
+            {onCreateAndInviteByUsername && (
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  const trimmed = inviteUsernameInput.trim();
+                  if (!trimmed || sendingInvite || isSearching) return;
+                  setSendingInvite(true);
+                  try {
+                    await onCreateAndInviteByUsername(trimmed);
+                    setInviteUsernameInput('');
+                  } finally {
+                    setSendingInvite(false);
+                  }
+                }}
+                className="flex gap-1.5"
+              >
+                <input
+                  type="text"
+                  data-testid="quick-invite-username-input"
+                  value={inviteUsernameInput}
+                  onChange={(e) => setInviteUsernameInput(e.target.value)}
+                  placeholder="Invite friend by username…"
+                  disabled={isSearching || sendingInvite}
+                  className="min-w-0 flex-1 rounded-[5px] border border-white/10 bg-[#1a1816] px-2.5 py-1.5 text-xs font-semibold text-white placeholder-[#6d6a65] focus:border-[#81b64c] focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  data-testid="quick-invite-username-btn"
+                  disabled={isSearching || sendingInvite || !inviteUsernameInput.trim()}
+                  className="btn-chess-green flex shrink-0 items-center gap-1 rounded-[5px] px-2.5 py-1.5 text-xs font-extrabold disabled:opacity-45"
+                >
+                  <UserPlus className="h-3.5 w-3.5" />
+                  <span>{sendingInvite ? 'Sending…' : 'Invite'}</span>
+                </button>
+              </form>
+            )}
 
             <form onSubmit={handleJoinSubmit} className="flex gap-1.5">
               <input

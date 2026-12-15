@@ -818,6 +818,80 @@ class SoundEngine {
     });
   }
 
+  public playChatMessage(isIncoming = true) {
+    this.withCtx((ctx) => {
+      const now = ctx.currentTime;
+      if (isIncoming) {
+        // Crisp, gentle two-note chime (E5 -> A5) for incoming chat messages
+        const notes = [659.25, 880];
+        notes.forEach((freq, idx) => {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          const t = now + idx * 0.068;
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(freq, t);
+          gain.gain.setValueAtTime(0.001, t);
+          gain.gain.linearRampToValueAtTime(idx === 0 ? 0.13 : 0.15, t + 0.01);
+          gain.gain.exponentialRampToValueAtTime(0.001, t + 0.17);
+          osc.connect(gain).connect(ctx.destination);
+          osc.start(t);
+          osc.stop(t + 0.18);
+        });
+      } else {
+        // Subtle soft pop when sending your own message
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(523.25, now);
+        osc.frequency.exponentialRampToValueAtTime(659.25, now + 0.05);
+        gain.gain.setValueAtTime(0.001, now);
+        gain.gain.linearRampToValueAtTime(0.075, now + 0.008);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
+        osc.connect(gain).connect(ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.08);
+      }
+    });
+  }
+
+  public playMatchJoined() {
+    this.withCtx((ctx) => {
+      const now = ctx.currentTime;
+
+      // Warm low body chord hit (C4 + G4) for board-ready presence
+      [261.63, 392.0].forEach((freq) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(freq, now);
+        gain.gain.setValueAtTime(0.001, now);
+        gain.gain.linearRampToValueAtTime(0.11, now + 0.015);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
+        osc.connect(gain).connect(ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.38);
+      });
+
+      // Crisp rising match-ready fanfare (C5 -> E5 -> G5 -> C6)
+      const notes = [523.25, 659.25, 783.99, 1046.5];
+      notes.forEach((freq, idx) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        const t = now + idx * 0.065;
+        osc.type = idx === notes.length - 1 ? 'sine' : 'triangle';
+        osc.frequency.setValueAtTime(freq, t);
+        const peak = idx === notes.length - 1 ? 0.18 : 0.14;
+        const dur = idx === notes.length - 1 ? 0.36 : 0.18;
+        gain.gain.setValueAtTime(0.001, t);
+        gain.gain.linearRampToValueAtTime(peak, t + 0.012);
+        gain.gain.exponentialRampToValueAtTime(0.001, t + dur);
+        osc.connect(gain).connect(ctx.destination);
+        osc.start(t);
+        osc.stop(t + dur + 0.02);
+      });
+    });
+  }
+
   private playZaWarudoSynthFallback() {
     this.withCtx((ctx) => {
       const now = ctx.currentTime;
@@ -1034,6 +1108,55 @@ class SoundEngine {
     // Never play the moving Time Skip SFX when DIO captures a piece
     this.stopCustomSfx('dio_timeskip');
     this.playCustomSfx('dio_capture', () => this.playDioCaptureSynthFallback());
+  }
+
+  public playKingCrimsonMove() {
+    this.withCtx((ctx) => {
+      const now = ctx.currentTime;
+      // Low sub-bass reality skip drop
+      const sub = ctx.createOscillator();
+      const sg = ctx.createGain();
+      sub.type = 'sawtooth';
+      sub.frequency.setValueAtTime(165, now);
+      sub.frequency.exponentialRampToValueAtTime(34, now + 0.24);
+      sg.gain.setValueAtTime(0.01, now);
+      sg.gain.linearRampToValueAtTime(0.22, now + 0.03);
+      sg.gain.exponentialRampToValueAtTime(0.001, now + 0.27);
+      sub.connect(sg).connect(ctx.destination);
+      sub.start(now);
+      sub.stop(now + 0.29);
+      this.playNoiseBurstOnCtx(ctx, 0.11, 1400, 0.15, 0.02);
+    });
+  }
+
+  public playKingCrimsonCapture() {
+    this.withCtx((ctx) => {
+      const now = ctx.currentTime;
+      // Heavy crimson ambush chop impact
+      const impact = ctx.createOscillator();
+      const ig = ctx.createGain();
+      impact.type = 'triangle';
+      impact.frequency.setValueAtTime(240, now);
+      impact.frequency.exponentialRampToValueAtTime(38, now + 0.21);
+      ig.gain.setValueAtTime(0.32, now);
+      ig.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+      impact.connect(ig).connect(ctx.destination);
+      impact.start(now);
+      impact.stop(now + 0.26);
+
+      // Sharp crimson slice transient
+      const slice = ctx.createOscillator();
+      const slg = ctx.createGain();
+      slice.type = 'sawtooth';
+      slice.frequency.setValueAtTime(1180, now + 0.01);
+      slice.frequency.exponentialRampToValueAtTime(290, now + 0.13);
+      slg.gain.setValueAtTime(0.14, now + 0.01);
+      slg.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+      slice.connect(slg).connect(ctx.destination);
+      slice.start(now + 0.01);
+      slice.stop(now + 0.16);
+      this.playNoiseBurstOnCtx(ctx, 0.13, 2100, 0.2, 0.01);
+    });
   }
 
   private playHollowPurpleSynthFallback() {
@@ -1313,6 +1436,187 @@ class SoundEngine {
       const now = ctx.currentTime;
 
       switch (skillId) {
+        case 'star_finger': {
+          // Star Platinum charge shimmer -> razor-sharp twin-finger lance snap -> piercing burst
+          const charge = ctx.createOscillator();
+          const cg = ctx.createGain();
+          charge.type = 'sawtooth';
+          charge.frequency.setValueAtTime(320, now);
+          charge.frequency.exponentialRampToValueAtTime(1480, now + 0.18);
+          cg.gain.setValueAtTime(0.01, now);
+          cg.gain.linearRampToValueAtTime(0.18, now + 0.04);
+          cg.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+          charge.connect(cg).connect(ctx.destination);
+          charge.start(now);
+          charge.stop(now + 0.26);
+
+          // Piercing lance snap & harmonic ring
+          const lance = ctx.createOscillator();
+          const lg = ctx.createGain();
+          lance.type = 'triangle';
+          lance.frequency.setValueAtTime(1680, now + 0.14);
+          lance.frequency.exponentialRampToValueAtTime(220, now + 0.56);
+          lg.gain.setValueAtTime(0.001, now + 0.14);
+          lg.gain.linearRampToValueAtTime(0.24, now + 0.17);
+          lg.gain.exponentialRampToValueAtTime(0.001, now + 0.6);
+          lance.connect(lg).connect(ctx.destination);
+          lance.start(now + 0.14);
+          lance.stop(now + 0.62);
+
+          // Punchy sub impact + crisp air crack
+          const punch = ctx.createOscillator();
+          const pg = ctx.createGain();
+          punch.type = 'sine';
+          punch.frequency.setValueAtTime(150, now + 0.15);
+          punch.frequency.exponentialRampToValueAtTime(42, now + 0.48);
+          pg.gain.setValueAtTime(0.26, now + 0.15);
+          pg.gain.exponentialRampToValueAtTime(0.001, now + 0.52);
+          punch.connect(pg).connect(ctx.destination);
+          punch.start(now + 0.15);
+          punch.stop(now + 0.54);
+
+          this.playNoiseBurstOnCtx(ctx, 0.14, 2400, 0.2, 0.14);
+          break;
+        }
+        case 'time_erase': {
+          // Iconic bass-drop time tear + eerie crimson void chord + glitch pulses
+          const bass = ctx.createOscillator();
+          const bg = ctx.createGain();
+          bass.type = 'sawtooth';
+          bass.frequency.setValueAtTime(190, now);
+          bass.frequency.exponentialRampToValueAtTime(28, now + 0.72);
+          bg.gain.setValueAtTime(0.01, now);
+          bg.gain.linearRampToValueAtTime(0.28, now + 0.05);
+          bg.gain.exponentialRampToValueAtTime(0.001, now + 0.85);
+          bass.connect(bg).connect(ctx.destination);
+          bass.start(now);
+          bass.stop(now + 0.88);
+
+          // Glitch stutter crackles
+          this.playNoiseBurstOnCtx(ctx, 0.16, 1800, 0.22, 0.02);
+          this.playNoiseBurstOnCtx(ctx, 0.12, 2600, 0.18, 0.22);
+
+          // Eerie crimson void dissonant swell
+          [110, 155.56, 207.65].forEach((freq, idx) => {
+            const osc = ctx.createOscillator();
+            const g = ctx.createGain();
+            osc.type = idx === 0 ? 'sine' : 'triangle';
+            osc.frequency.setValueAtTime(freq, now + 0.18);
+            osc.frequency.linearRampToValueAtTime(freq * 0.94, now + 1.45);
+            g.gain.setValueAtTime(0.001, now + 0.18);
+            g.gain.linearRampToValueAtTime(0.11, now + 0.45);
+            g.gain.exponentialRampToValueAtTime(0.001, now + 1.55);
+            osc.connect(g).connect(ctx.destination);
+            osc.start(now + 0.18);
+            osc.stop(now + 1.58);
+          });
+          break;
+        }
+
+        case 'crimson_chop': {
+          // Time-skip double pulse followed by razor-sharp crimson chop slash
+          const skip = ctx.createOscillator();
+          const skg = ctx.createGain();
+          skip.type = 'sawtooth';
+          skip.frequency.setValueAtTime(210, now);
+          skip.frequency.exponentialRampToValueAtTime(42, now + 0.18);
+          skg.gain.setValueAtTime(0.24, now);
+          skg.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+          skip.connect(skg).connect(ctx.destination);
+          skip.start(now);
+          skip.stop(now + 0.22);
+
+          // Razor chop sweep at +0.16s
+          const chop = ctx.createOscillator();
+          const cg = ctx.createGain();
+          chop.type = 'sawtooth';
+          chop.frequency.setValueAtTime(1550, now + 0.16);
+          chop.frequency.exponentialRampToValueAtTime(120, now + 0.42);
+          cg.gain.setValueAtTime(0.22, now + 0.16);
+          cg.gain.exponentialRampToValueAtTime(0.001, now + 0.46);
+          chop.connect(cg).connect(ctx.destination);
+          chop.start(now + 0.16);
+          chop.stop(now + 0.48);
+
+          const thud = ctx.createOscillator();
+          const tg = ctx.createGain();
+          thud.type = 'sine';
+          thud.frequency.setValueAtTime(160, now + 0.18);
+          thud.frequency.exponentialRampToValueAtTime(34, now + 0.48);
+          tg.gain.setValueAtTime(0.32, now + 0.18);
+          tg.gain.exponentialRampToValueAtTime(0.001, now + 0.52);
+          thud.connect(tg).connect(ctx.destination);
+          thud.start(now + 0.18);
+          thud.stop(now + 0.54);
+
+          this.playNoiseBurstOnCtx(ctx, 0.18, 2400, 0.24, 0.16);
+          break;
+        }
+
+        case 'laser_eye': {
+          // Crisp twin high-energy crimson laser zap + scorch crackle
+          const beamA = ctx.createOscillator();
+          const ga = ctx.createGain();
+          beamA.type = 'sawtooth';
+          beamA.frequency.setValueAtTime(1920, now);
+          beamA.frequency.exponentialRampToValueAtTime(240, now + 0.32);
+          ga.gain.setValueAtTime(0.01, now);
+          ga.gain.linearRampToValueAtTime(0.22, now + 0.015);
+          ga.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
+          beamA.connect(ga).connect(ctx.destination);
+          beamA.start(now);
+          beamA.stop(now + 0.38);
+
+          const beamB = ctx.createOscillator();
+          const gb = ctx.createGain();
+          beamB.type = 'square';
+          beamB.frequency.setValueAtTime(980, now);
+          beamB.frequency.exponentialRampToValueAtTime(140, now + 0.34);
+          gb.gain.setValueAtTime(0.01, now);
+          gb.gain.linearRampToValueAtTime(0.14, now + 0.02);
+          gb.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
+          beamB.connect(gb).connect(ctx.destination);
+          beamB.start(now);
+          beamB.stop(now + 0.4);
+
+          this.playNoiseBurstOnCtx(ctx, 0.24, 2400, 0.2, 0.04);
+          break;
+        }
+
+        case 'annihilation': {
+          // Eerie sub-bass void drone + rapid static/glitch strobes + ominous drop
+          const drone = ctx.createOscillator();
+          const dg = ctx.createGain();
+          drone.type = 'sawtooth';
+          drone.frequency.setValueAtTime(78, now);
+          drone.frequency.exponentialRampToValueAtTime(24, now + 2.35);
+          dg.gain.setValueAtTime(0.01, now);
+          dg.gain.linearRampToValueAtTime(0.28, now + 0.14);
+          dg.gain.linearRampToValueAtTime(0.22, now + 1.85);
+          dg.gain.exponentialRampToValueAtTime(0.001, now + 2.55);
+          drone.connect(dg).connect(ctx.destination);
+          drone.start(now);
+          drone.stop(now + 2.6);
+
+          // Unsettling tritone whine
+          const eerie = ctx.createOscillator();
+          const eg = ctx.createGain();
+          eerie.type = 'sine';
+          eerie.frequency.setValueAtTime(146.83, now + 0.05);
+          eerie.frequency.linearRampToValueAtTime(103.83, now + 2.2);
+          eg.gain.setValueAtTime(0.001, now + 0.05);
+          eg.gain.linearRampToValueAtTime(0.14, now + 0.45);
+          eg.gain.exponentialRampToValueAtTime(0.001, now + 2.45);
+          eerie.connect(eg).connect(ctx.destination);
+          eerie.start(now + 0.05);
+          eerie.stop(now + 2.5);
+
+          // Rapid CRT static/blackout crackle bursts synced to screen strobes
+          [0.06, 0.28, 0.56, 0.88, 1.18, 1.48, 1.72, 2.08].forEach((offset, idx) => {
+            this.playNoiseBurstOnCtx(ctx, 0.11, 1400 + (idx % 3) * 700, 0.22, offset);
+          });
+          break;
+        }
 
         case 'return_to_zero': {
           // Reverse-feel golden harmonic sweep
@@ -1348,6 +1652,63 @@ class SoundEngine {
           break;
         }
       }
+    });
+  }
+
+  public playLevyAwakening() {
+    this.withCtx((ctx) => {
+      const now = ctx.currentTime;
+
+      // Stage 1 (0.0s - 0.52s): Ominous blackout bass drop & uncanny rising stare whine
+      const drop = ctx.createOscillator();
+      const dg = ctx.createGain();
+      drop.type = 'sawtooth';
+      drop.frequency.setValueAtTime(140, now);
+      drop.frequency.exponentialRampToValueAtTime(32, now + 0.48);
+      dg.gain.setValueAtTime(0.01, now);
+      dg.gain.linearRampToValueAtTime(0.26, now + 0.04);
+      dg.gain.exponentialRampToValueAtTime(0.001, now + 0.52);
+      drop.connect(dg).connect(ctx.destination);
+      drop.start(now);
+      drop.stop(now + 0.55);
+
+      const charge = ctx.createOscillator();
+      const cg = ctx.createGain();
+      charge.type = 'triangle';
+      charge.frequency.setValueAtTime(220, now + 0.08);
+      charge.frequency.exponentialRampToValueAtTime(1320, now + 0.5);
+      cg.gain.setValueAtTime(0.005, now + 0.08);
+      cg.gain.linearRampToValueAtTime(0.18, now + 0.48);
+      cg.gain.exponentialRampToValueAtTime(0.001, now + 0.55);
+      charge.connect(cg).connect(ctx.destination);
+      charge.start(now + 0.08);
+      charge.stop(now + 0.58);
+
+      // Stage 2 (0.50s - 1.65s): Searing high-intensity twin red counter-laser & disintegration
+      const laser = ctx.createOscillator();
+      const lg = ctx.createGain();
+      laser.type = 'sawtooth';
+      laser.frequency.setValueAtTime(1650, now + 0.5);
+      laser.frequency.exponentialRampToValueAtTime(185, now + 1.48);
+      lg.gain.setValueAtTime(0.01, now + 0.5);
+      lg.gain.linearRampToValueAtTime(0.28, now + 0.54);
+      lg.gain.exponentialRampToValueAtTime(0.001, now + 1.58);
+      laser.connect(lg).connect(ctx.destination);
+      laser.start(now + 0.5);
+      laser.stop(now + 1.62);
+
+      const sub = ctx.createOscillator();
+      const sg = ctx.createGain();
+      sub.type = 'sine';
+      sub.frequency.setValueAtTime(120, now + 0.52);
+      sub.frequency.exponentialRampToValueAtTime(28, now + 1.4);
+      sg.gain.setValueAtTime(0.32, now + 0.52);
+      sg.gain.exponentialRampToValueAtTime(0.001, now + 1.48);
+      sub.connect(sg).connect(ctx.destination);
+      sub.start(now + 0.52);
+      sub.stop(now + 1.52);
+
+      this.playNoiseBurstOnCtx(ctx, 0.58, 1950, 0.24, 0.52);
     });
   }
 

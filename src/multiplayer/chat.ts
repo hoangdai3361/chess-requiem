@@ -1,16 +1,13 @@
 import {
-  collection,
-  doc,
-  limit,
-  onSnapshot,
+  limitToLast,
+  onValue,
   query,
+  ref,
   serverTimestamp,
-  setDoc,
-  Timestamp,
-  where,
-} from 'firebase/firestore';
-import { auth, db, handleFirestoreError, OperationType } from '../lib/firebase';
-import { resolveLiveActorUid } from './modes';
+  set,
+} from 'firebase/database';
+import { auth, rtdb } from '../lib/firebase';
+import { normalizeRoomCode, resolveLiveActorUid } from './modes';
 import { ChatMessageEntry } from './types';
 
 function makeChatMessageId(): string {
@@ -19,8 +16,8 @@ function makeChatMessageId(): string {
 }
 
 function toCreatedAtMs(raw: unknown): number {
-  if (raw instanceof Timestamp) {
-    return raw.toMillis();
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    return raw;
   }
   if (
     raw &&
@@ -30,9 +27,6 @@ function toCreatedAtMs(raw: unknown): number {
   ) {
     return (raw as { toMillis: () => number }).toMillis();
   }
-  if (typeof raw === 'number' && Number.isFinite(raw)) {
-    return raw;
-  }
   return Date.now();
 }
 
@@ -40,46 +34,54 @@ export function sanitizeChatText(raw: string): string {
   return raw.trim().slice(0, 240);
 }
 
-export function subscribeMatchChat(
-  matchId: string,
+function subscribeChannelMessages(
+  channelId: string,
   onUpdate: (messages: ChatMessageEntry[]) => void,
   onError?: (err: unknown) => void
 ): () => void {
-  const colPath = `matches/${matchId}/messages`;
-  const q = query(
-    collection(db, 'matches', matchId, 'messages'),
-    where('matchId', '==', matchId),
-    limit(80)
-  );
+  const channelPath = `messages/${channelId}`;
+  const messagesQuery = query(ref(rtdb, channelPath), limitToLast(80));
 
-  return onSnapshot(
-    q,
+  return onValue(
+    messagesQuery,
     (snap) => {
+      const val = snap.val() as Record<string, Record<string, unknown>> | null;
       const list: ChatMessageEntry[] = [];
-      snap.forEach((docSnap) => {
-        const d = docSnap.data();
-        if (
-          typeof d.senderUid === 'string' &&
-          typeof d.senderName === 'string' &&
-          typeof d.text === 'string'
-        ) {
-          list.push({
-            id: typeof d.id === 'string' ? d.id : docSnap.id,
-            senderUid: d.senderUid,
-            senderName: d.senderName,
-            text: d.text,
-            createdAtMs: toCreatedAtMs(d.createdAt),
-          });
+      if (val && typeof val === 'object') {
+        for (const [key, d] of Object.entries(val)) {
+          if (
+            d &&
+            typeof d === 'object' &&
+            typeof d.senderUid === 'string' &&
+            typeof d.senderName === 'string' &&
+            typeof d.text === 'string'
+          ) {
+            list.push({
+              id: typeof d.id === 'string' ? d.id : key,
+              senderUid: d.senderUid,
+              senderName: d.senderName,
+              text: d.text,
+              createdAtMs: toCreatedAtMs(d.createdAt),
+            });
+          }
         }
-      });
+      }
       list.sort((a, b) => a.createdAtMs - b.createdAtMs || a.id.localeCompare(b.id));
       onUpdate(list);
     },
     (err) => {
       if (onError) onError(err);
-      else console.warn(`Chat listener error on ${colPath}:`, err);
+      else console.warn(`RTDB chat listener error on ${channelPath}:`, err);
     }
   );
+}
+
+export function subscribeMatchChat(
+  matchId: string,
+  onUpdate: (messages: ChatMessageEntry[]) => void,
+  onError?: (err: unknown) => void
+): () => void {
+  return subscribeChannelMessages(`match_${matchId}`, onUpdate, onError);
 }
 
 export async function sendMatchChatMessage(params: {
@@ -92,19 +94,16 @@ export async function sendMatchChatMessage(params: {
   if (!cleanText) return;
   const liveUid = resolveLiveActorUid(auth.currentUser?.uid, params.senderUid);
   const messageId = makeChatMessageId();
-  const path = `matches/${params.matchId}/messages/${messageId}`;
-  try {
-    await setDoc(doc(db, 'matches', params.matchId, 'messages', messageId), {
-      id: messageId,
-      matchId: params.matchId,
-      senderUid: liveUid,
-      senderName: params.senderName,
-      text: cleanText,
-      createdAt: serverTimestamp(),
-    });
-  } catch (err) {
-    handleFirestoreError(err, OperationType.CREATE, path);
-  }
+  const channelId = `match_${params.matchId}`;
+  await set(ref(rtdb, `messages/${channelId}/${messageId}`), {
+    id: messageId,
+    channelId,
+    matchId: params.matchId,
+    senderUid: liveUid,
+    senderName: params.senderName,
+    text: cleanText,
+    createdAt: serverTimestamp(),
+  });
 }
 
 export function subscribeRoomChat(
@@ -112,41 +111,8 @@ export function subscribeRoomChat(
   onUpdate: (messages: ChatMessageEntry[]) => void,
   onError?: (err: unknown) => void
 ): () => void {
-  const colPath = `rooms/${roomCode}/messages`;
-  const q = query(
-    collection(db, 'rooms', roomCode, 'messages'),
-    where('roomCode', '==', roomCode),
-    limit(80)
-  );
-
-  return onSnapshot(
-    q,
-    (snap) => {
-      const list: ChatMessageEntry[] = [];
-      snap.forEach((docSnap) => {
-        const d = docSnap.data();
-        if (
-          typeof d.senderUid === 'string' &&
-          typeof d.senderName === 'string' &&
-          typeof d.text === 'string'
-        ) {
-          list.push({
-            id: typeof d.id === 'string' ? d.id : docSnap.id,
-            senderUid: d.senderUid,
-            senderName: d.senderName,
-            text: d.text,
-            createdAtMs: toCreatedAtMs(d.createdAt),
-          });
-        }
-      });
-      list.sort((a, b) => a.createdAtMs - b.createdAtMs || a.id.localeCompare(b.id));
-      onUpdate(list);
-    },
-    (err) => {
-      if (onError) onError(err);
-      else console.warn(`Room chat listener error on ${colPath}:`, err);
-    }
-  );
+  const cleanCode = normalizeRoomCode(roomCode);
+  return subscribeChannelMessages(`room_${cleanCode}`, onUpdate, onError);
 }
 
 export async function sendRoomChatMessage(params: {
@@ -158,18 +124,16 @@ export async function sendRoomChatMessage(params: {
   const cleanText = sanitizeChatText(params.text);
   if (!cleanText) return;
   const liveUid = resolveLiveActorUid(auth.currentUser?.uid, params.senderUid);
+  const cleanCode = normalizeRoomCode(params.roomCode);
   const messageId = makeChatMessageId();
-  const path = `rooms/${params.roomCode}/messages/${messageId}`;
-  try {
-    await setDoc(doc(db, 'rooms', params.roomCode, 'messages', messageId), {
-      id: messageId,
-      roomCode: params.roomCode,
-      senderUid: liveUid,
-      senderName: params.senderName,
-      text: cleanText,
-      createdAt: serverTimestamp(),
-    });
-  } catch (err) {
-    handleFirestoreError(err, OperationType.CREATE, path);
-  }
+  const channelId = `room_${cleanCode}`;
+  await set(ref(rtdb, `messages/${channelId}/${messageId}`), {
+    id: messageId,
+    channelId,
+    roomCode: cleanCode,
+    senderUid: liveUid,
+    senderName: params.senderName,
+    text: cleanText,
+    createdAt: serverTimestamp(),
+  });
 }

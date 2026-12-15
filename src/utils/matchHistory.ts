@@ -75,6 +75,9 @@ export function classifyMatchCategory(
       return 'requiem';
     case 'gojo_vs_sukuna':
     case 'anime_squad':
+    case 'king_crimson_lab':
+    case 'jotaro_vs_dio':
+    case 'levy_gotham_lab':
     case 'anime_chaos':
       return 'anime';
     default:

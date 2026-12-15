@@ -2,6 +2,12 @@ import { AnimeHeroId, ChessMove, Color, GameState, PieceTier, PieceType } from '
 
 export type OnlineModeId = 'normal' | 'buffed' | 'requiem' | 'anime_chaos';
 export type OnlineTimeControl = 0 | 180 | 300 | 600;
+export type PlayerActivityStatus =
+  | 'online'
+  | 'in_match'
+  | 'in_custom_match'
+  | 'in_bot_match'
+  | 'offline';
 
 export interface OnlineModeMeta {
   id: OnlineModeId;
@@ -41,8 +47,8 @@ export const ONLINE_MODE_LIST: OnlineModeMeta[] = [
     id: 'anime_chaos',
     name: 'Anime Chaos',
     shortName: 'Anime Chaos',
-    tag: '4 Heroes',
-    desc: 'Both sides get Gojo, Sukuna, Saitama & DIO on randomized, mirrored non-King slots.',
+    tag: '5 Heroes',
+    desc: 'Both sides get Gojo, Sukuna, Saitama, DIO & Levy Gotham on randomized, mirrored non-King slots.',
     accentClass: 'text-amber-400',
   },
 ];
@@ -60,6 +66,25 @@ export const ONLINE_TIME_CONTROLS: Array<{ label: string; shortLabel: string; se
   { label: '10 min (Rapid)', shortLabel: '10m', seconds: 600 },
   { label: 'Unlimited', shortLabel: '∞', seconds: 0 },
 ];
+
+export function getAvailableOnlineTimeControls(
+  mode: OnlineModeId
+): Array<{ label: string; shortLabel: string; seconds: OnlineTimeControl }> {
+  if (mode === 'anime_chaos') {
+    return ONLINE_TIME_CONTROLS.filter((tc) => tc.seconds === 300);
+  }
+  return ONLINE_TIME_CONTROLS;
+}
+
+export function normalizeOnlineTimeControl(
+  mode: OnlineModeId,
+  timeControl: OnlineTimeControl
+): OnlineTimeControl {
+  if (mode === 'anime_chaos') {
+    return 300;
+  }
+  return timeControl;
+}
 
 export interface OnlineUserProfile {
   uid: string;
@@ -104,6 +129,9 @@ export interface PrivateRoomDoc {
   guestUid: string | null;
   guestDisplayName: string | null;
   guestAvatarUrl?: string | null;
+  invitedUid?: string | null;
+  invitedDisplayName?: string | null;
+  invitedNormalizedName?: string | null;
   mode: OnlineModeId;
   timeControl: OnlineTimeControl;
   status: 'open' | 'ready' | 'started' | 'cancelled';
@@ -146,11 +174,26 @@ export interface OnlineLastAction {
   serverTimestamp: unknown;
 }
 
+export interface OnlineMoveDelta {
+  seq: number;
+  actorUid: string;
+  type: OnlineActionType;
+  payload: Record<string, unknown> | null;
+  cutsceneMs: number;
+  san?: string;
+  clocks: OnlineMatchClocks;
+  timestamp: number;
+}
+
 export interface OnlineMatchDoc {
   id: string;
   mode: OnlineModeId;
   matchSeed: number;
   timeControlSeconds: OnlineTimeControl;
+  initialPieces?: PrivateRoomPieceSpec[];
+  initialTurn?: Color;
+  isCustomMatch?: boolean;
+  moves?: Record<string, OnlineMoveDelta>;
   status: 'playing' | 'finished';
   outcome: GameState['status'];
   winner: Color | 'draw' | null;

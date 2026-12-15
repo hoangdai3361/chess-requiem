@@ -122,6 +122,51 @@ export const SKILL_DEFINITIONS: Record<SkillId, SkillDefinition> = {
     description: 'Fly skyward, slam a Road Roller onto a 2x2 area within 4 squares to crush all enemy non-King pieces, then return to your square.',
     accentColor: '#f59e0b',
   },
+  star_finger: {
+    id: 'star_finger',
+    name: 'Star Finger',
+    shortName: 'Star Finger',
+    cooldown: 4,
+    targeting: 'direction_8',
+    description: 'Extend Star Platinum’s fingers in a 3-square straight lance (any direction) to impale all enemy non-King pieces in its path (bypasses Infinity).',
+    accentColor: '#a855f7',
+  },
+  time_erase: {
+    id: 'time_erase',
+    name: 'Diavolo: Time Erase',
+    shortName: 'Time Erase',
+    cooldown: 5,
+    targeting: 'instant',
+    description: 'Shatter the entire chessboard and dissolve it into a moving crimson void for 2 consecutive turns while phasing through blockers. Enemy Kings cannot be captured during Erased Time.',
+    accentColor: '#e11d48',
+  },
+  crimson_chop: {
+    id: 'crimson_chop',
+    name: 'Crimson Chop',
+    shortName: 'Crimson Chop',
+    cooldown: 3,
+    targeting: 'enemy_within_2',
+    description: 'Time-skip onto any enemy non-King piece within 2 squares to obliterate it (bypasses Infinity) and reduce Time Erase cooldown by 1 turn.',
+    accentColor: '#fb7185',
+  },
+  laser_eye: {
+    id: 'laser_eye',
+    name: 'Laser Eye',
+    shortName: 'Laser Eye',
+    cooldown: 0,
+    targeting: 'any_square',
+    description: 'Fire twin crimson lasers at any square on the board to vaporize any non-King enemy piece on it (0 cooldown; counts as your move).',
+    accentColor: '#ef4444',
+  },
+  annihilation: {
+    id: 'annihilation',
+    name: 'Annihilation',
+    shortName: 'Annihilation',
+    cooldown: 0,
+    targeting: 'instant',
+    description: '',
+    accentColor: '#991b1b',
+  },
 };
 
 export const PIECE_MATERIAL_VALUES: Record<PieceType, number> = {
@@ -231,6 +276,11 @@ export function isProtectedByUnlimitedVoid(
   );
 }
 
+export function isKingCrimsonWithEpitaph(piece: Piece | undefined): boolean {
+  if (!piece || piece.tier !== 'anime' || piece.heroId !== 'king_crimson') return false;
+  return (piece.cooldowns.time_erase ?? 0) === 0;
+}
+
 export function isProtectedByTimeStop(
   target: Piece,
   attackerColor: Color,
@@ -238,7 +288,7 @@ export function isProtectedByTimeStop(
 ): boolean {
   return Boolean(
     state.extraTurnsRemaining > 0 &&
-      state.timeStopSource === 'za_warudo' &&
+      (state.timeStopSource === 'za_warudo' || state.timeStopSource === 'time_erase') &&
       state.timeStopOwner === attackerColor &&
       target.type === 'k'
   );
@@ -264,10 +314,13 @@ export function getCaptureBlockReason(
   if (attacker.color === target.color) return null;
 
   if (isProtectedByTimeStop(target, attacker.color, state)) {
+    const isTimeErase = state.timeStopSource === 'time_erase';
     return {
-      title: 'Time Stop · ZA WARUDO!',
-      reason: 'During Time Stop, the enemy King cannot be captured.',
-      heroId: 'dio',
+      title: isTimeErase ? 'Time Erase · Diavolo' : 'Time Stop · ZA WARUDO!',
+      reason: isTimeErase
+        ? 'During Erased Time, the enemy King cannot be captured.'
+        : 'During Time Stop, the enemy King cannot be captured.',
+      heroId: isTimeErase ? 'king_crimson' : 'dio',
     };
   }
 
@@ -287,6 +340,19 @@ export function getCaptureBlockReason(
         title: 'Limitless · Infinity',
         reason: 'Due to Infinity, this piece cannot be taken from more than 1 square away.',
         heroId: 'gojo',
+      };
+    }
+  }
+
+  // King Crimson passive: Epitaph (Foresight)
+  if (isKingCrimsonWithEpitaph(target)) {
+    const dist = chebyshevDist(attacker.row, attacker.col, target.row, target.col);
+    if (dist >= 2 && attacker.type !== 'k' && attacker.tier !== 'anime') {
+      return {
+        title: 'Epitaph · Foresight',
+        reason:
+          'Diavolo foresaw this ranged strike while Time Erase is ready. Attack from 1 square away, use an Anime hero, or bait Time Erase first.',
+        heroId: 'king_crimson',
       };
     }
   }
@@ -341,6 +407,17 @@ export function getPieceSkills(piece: Piece): SkillDefinition[] {
       case 'dio':
         skills.push(SKILL_DEFINITIONS.za_warudo, SKILL_DEFINITIONS.road_roller);
         break;
+      case 'jotaro':
+        skills.push(SKILL_DEFINITIONS.za_warudo, SKILL_DEFINITIONS.star_finger);
+        break;
+      case 'king_crimson':
+        skills.push(SKILL_DEFINITIONS.time_erase, SKILL_DEFINITIONS.crimson_chop);
+        break;
+      case 'levy_gotham':
+        if (piece.awakened) {
+          skills.push(SKILL_DEFINITIONS.laser_eye, SKILL_DEFINITIONS.annihilation);
+        }
+        break;
     }
   }
   return skills;
@@ -348,12 +425,14 @@ export function getPieceSkills(piece: Piece): SkillDefinition[] {
 
 export interface SkillRuleOptions {
   requireMovedForAnimeSkills?: boolean;
+  blindToLevyTrap?: boolean;
 }
 
 export function isAnimeSkillLockedByMoveRequirement(
   piece: Piece,
   options?: SkillRuleOptions
 ): boolean {
+  if (piece.heroId === 'levy_gotham' && piece.awakened) return false;
   return Boolean(options?.requireMovedForAnimeSkills && piece.tier === 'anime' && !piece.hasMoved);
 }
 
@@ -386,7 +465,10 @@ export function isSkillAvailable(
   if (skillId === 'cleave') {
     return getCleaveTargets(state, piece).length > 0;
   }
-  if (skillId === 'unlimited_void' || skillId === 'za_warudo') {
+  if (skillId === 'crimson_chop') {
+    return getCrimsonChopTargets(state, piece).length > 0;
+  }
+  if (skillId === 'unlimited_void' || skillId === 'za_warudo' || skillId === 'time_erase') {
     return state.extraTurnsRemaining === 0;
   }
   return true;
@@ -429,6 +511,17 @@ export function getCleaveTargets(state: GameState, sukuna: Piece): Piece[] {
   );
 }
 
+export function getCrimsonChopTargets(state: GameState, kingCrimson: Piece): Piece[] {
+  return state.pieces.filter(
+    (p) =>
+      p.color !== kingCrimson.color &&
+      p.type !== 'k' &&
+      !isSaitama(p) &&
+      !isProtectedByUnlimitedVoid(p, kingCrimson.color, state) &&
+      chebyshevDist(kingCrimson.row, kingCrimson.col, p.row, p.col) <= 2
+  );
+}
+
 export function getHollowPurpleRay(
   originRow: number,
   originCol: number,
@@ -442,6 +535,22 @@ export function getHollowPurpleRay(
     squares.push({ row: r, col: c });
     r += dr;
     c += dc;
+  }
+  return squares;
+}
+
+export function getStarFingerRay(
+  originRow: number,
+  originCol: number,
+  dr: number,
+  dc: number
+): Array<{ row: number; col: number }> {
+  const squares: Array<{ row: number; col: number }> = [];
+  for (let step = 1; step <= 3; step++) {
+    const r = originRow + dr * step;
+    const c = originCol + dc * step;
+    if (!inBounds(r, c)) break;
+    squares.push({ row: r, col: c });
   }
   return squares;
 }
@@ -675,12 +784,56 @@ export function generatePseudoLegalMovesForPiece(
         );
         return moves;
       case 'dio':
+      case 'jotaro':
         // Bishop + Knight
         moves.push(
           ...generateSlidingMoves(state, piece, diag, 7, false, false, false, ignoreCaptureImmunity)
         );
         moves.push(...generateKnightMoves(state, piece, false, ignoreCaptureImmunity));
         return moves;
+      case 'king_crimson': {
+        // 2-tile Queen + Knight ambush leaps (phases through 1 blocker while Time Erase is active)
+        const isInTimeErase =
+          state.extraTurnsRemaining > 0 &&
+          state.timeStopOwner === piece.color &&
+          state.timeStopSource === 'time_erase';
+        moves.push(
+          ...generateSlidingMoves(
+            state,
+            piece,
+            all8,
+            2,
+            false,
+            isInTimeErase,
+            false,
+            ignoreCaptureImmunity
+          )
+        );
+        moves.push(...generateKnightMoves(state, piece, false, ignoreCaptureImmunity));
+        return moves;
+      }
+      case 'levy_gotham': {
+        if (piece.awakened) {
+          // Phase 2: Unrestricted teleport movement to ANY empty square on the board
+          for (let r = 0; r < 8; r++) {
+            for (let c = 0; c < 8; c++) {
+              if (r === piece.row && c === piece.col) continue;
+              if (!getPieceAt(state.pieces, r, c)) {
+                moves.push({
+                  pieceId: piece.id,
+                  fromRow: piece.row,
+                  fromCol: piece.col,
+                  toRow: r,
+                  toCol: c,
+                });
+              }
+            }
+          }
+          return moves;
+        }
+        // Phase 1: Behaves identically to a standard Pawn (fall through to case 'p')
+        break;
+      }
     }
   }
 
@@ -991,10 +1144,14 @@ export function isSquareAttacked(
 ): boolean {
   for (const piece of state.pieces) {
     if (piece.color !== byColor) continue;
-    // Note: stunned pieces can still project threat only when not stunned, wait — stunned enemy pieces cannot move next turn,
-    // so check normal moves while ignoring stun for orthodox check queries? Actually if a piece is stunned for opponent's turn,
-    // it's the active player's pieces that are NOT stunned checking the opponent's King. Using pseudo-legal moves without castling works cleanly.
-    if (piece.type === 'p' && piece.tier !== 'anime') {
+    // Phase 2 Awakened Levy Gotham moves to empty squares only (uses Laser Eye to eliminate pieces)
+    if (piece.tier === 'anime' && piece.heroId === 'levy_gotham' && piece.awakened) {
+      continue;
+    }
+    if (
+      piece.type === 'p' &&
+      (piece.tier !== 'anime' || (piece.heroId === 'levy_gotham' && !piece.awakened))
+    ) {
       const dir = piece.color === 'w' ? -1 : 1;
       if (piece.row + dir === row && Math.abs(piece.col - col) === 1) {
         return true;
@@ -1019,6 +1176,31 @@ export function isSquareAttacked(
     }
   }
   return false;
+}
+
+/**
+ * Returns true if any friendly piece other than `target` defends `target`'s current square.
+ * Used to determine whether capturing Phase 1 Levy Gotham is a free/undefended blunder trap.
+ */
+export function isPieceDefendedByAlly(state: GameState, target: Piece): boolean {
+  const probePieces: Piece[] = state.pieces.map((p) =>
+    p.id === target.id
+      ? {
+          ...p,
+          id: '__levy_defense_probe__',
+          color: oppositeColor(target.color),
+          type: 'p',
+          tier: 'standard',
+          heroId: undefined,
+          awakened: false,
+        }
+      : p
+  );
+  const probeState: GameState = {
+    ...state,
+    pieces: probePieces,
+  };
+  return isSquareAttacked(probeState, target.row, target.col, target.color);
 }
 
 export function isKingInCheck(state: GameState, color: Color): boolean {
@@ -1267,9 +1449,112 @@ export function generateSkillMovesForPiece(
         }
         break;
       }
+      case 'star_finger': {
+        const dirs = [
+          [-1, 0],
+          [1, 0],
+          [0, -1],
+          [0, 1],
+          [-1, -1],
+          [-1, 1],
+          [1, -1],
+          [1, 1],
+        ];
+        for (const [dr, dc] of dirs) {
+          const ray = getStarFingerRay(piece.row, piece.col, dr, dc);
+          if (ray.length === 0) continue;
+          const hitsEnemy = ray.some((sq) => {
+            const p = getPieceAt(state.pieces, sq.row, sq.col);
+            return (
+              p &&
+              p.color !== piece.color &&
+              p.type !== 'k' &&
+              !isSaitama(p) &&
+              !isProtectedByUnlimitedVoid(p, piece.color, state)
+            );
+          });
+          if (hitsEnemy) {
+            moves.push({
+              pieceId: piece.id,
+              fromRow: piece.row,
+              fromCol: piece.col,
+              toRow: ray[ray.length - 1].row,
+              toCol: ray[ray.length - 1].col,
+              skillId: 'star_finger',
+              skillDirection: { dr, dc },
+            });
+          }
+        }
+        break;
+      }
+      case 'time_erase': {
+        if (state.extraTurnsRemaining === 0) {
+          moves.push({
+            pieceId: piece.id,
+            fromRow: piece.row,
+            fromCol: piece.col,
+            toRow: piece.row,
+            toCol: piece.col,
+            skillId: 'time_erase',
+          });
+        }
+        break;
+      }
+      case 'crimson_chop': {
+        for (const target of getCrimsonChopTargets(state, piece)) {
+          moves.push({
+            pieceId: piece.id,
+            fromRow: piece.row,
+            fromCol: piece.col,
+            toRow: target.row,
+            toCol: target.col,
+            skillId: 'crimson_chop',
+            targetPieceId: target.id,
+          });
+        }
+        break;
+      }
+      case 'laser_eye': {
+        // In move enumeration (AI/legal search), only emit Laser Eye on squares with non-King enemy pieces
+        // so zero-cooldown non-turn-consuming search stays strictly finite; UI allows targeting any square.
+        for (const target of state.pieces) {
+          if (target.color !== piece.color && target.type !== 'k') {
+            moves.push({
+              pieceId: piece.id,
+              fromRow: piece.row,
+              fromCol: piece.col,
+              toRow: target.row,
+              toCol: target.col,
+              skillId: 'laser_eye',
+              targetPieceId: target.id,
+            });
+          }
+        }
+        break;
+      }
+      case 'annihilation': {
+        moves.push({
+          pieceId: piece.id,
+          fromRow: piece.row,
+          fromCol: piece.col,
+          toRow: piece.row,
+          toCol: piece.col,
+          skillId: 'annihilation',
+        });
+        break;
+      }
     }
   }
   return moves;
+}
+
+export interface LevyAwakeningEvent {
+  levyId: string;
+  levyRow: number;
+  levyCol: number;
+  attackerPiece: Piece;
+  fromRow: number;
+  fromCol: number;
 }
 
 export interface ApplyMoveResult {
@@ -1281,6 +1566,7 @@ export interface ApplyMoveResult {
   pushedPieces?: Array<{ pieceId: string; fromRow: number; fromCol: number; toRow: number; toCol: number }>;
   shrineSlashSquares?: Array<{ row: number; col: number }>;
   shrineSlashedPieceIds?: string[];
+  levyAwakening?: LevyAwakeningEvent;
 }
 
 function positionSignature(state: GameState): string {
@@ -1644,6 +1930,128 @@ export function applyMoveUnchecked(
         san = `Road Roller ${squareToAlgebraic(move.toRow, move.toCol)}`;
         break;
       }
+
+      case 'star_finger': {
+        const dir = move.skillDirection ?? {
+          dr: Math.sign(move.toRow - piece.row),
+          dc: Math.sign(move.toCol - piece.col),
+        };
+        const ray = getStarFingerRay(piece.row, piece.col, dir.dr, dir.dc);
+        vfxSquares = ray;
+        for (const sq of ray) {
+          const target = getPieceAt(next.pieces, sq.row, sq.col);
+          if (
+            target &&
+            target.color !== piece.color &&
+            target.type !== 'k' &&
+            !isSaitama(target) &&
+            !isProtectedByUnlimitedVoid(target, piece.color, next)
+          ) {
+            removePiece(target);
+          }
+        }
+        const tip = ray[ray.length - 1] ?? { row: move.toRow, col: move.toCol };
+        san = `Star Finger ${squareToAlgebraic(tip.row, tip.col)}`;
+        break;
+      }
+
+      case 'time_erase': {
+        next.extraTurnsRemaining = 2;
+        next.timeStopOwner = moverColor;
+        next.timeStopSource = 'time_erase';
+        next.lastMove = {
+          fromRow: piece.row,
+          fromCol: piece.col,
+          toRow: piece.row,
+          toCol: piece.col,
+          skillId: 'time_erase',
+        };
+        san = 'Time Erase!';
+        if (!skipTerminationCheck) {
+          updateCheckAndTermination(next, options);
+        }
+        return {
+          state: next,
+          capturedPieces,
+          san,
+          vfxSquares: [{ row: piece.row, col: piece.col }],
+        };
+      }
+
+      case 'crimson_chop': {
+        const target = move.targetPieceId
+          ? getPieceById(next.pieces, move.targetPieceId)
+          : getPieceAt(next.pieces, move.toRow, move.toCol);
+        if (
+          target &&
+          target.color !== piece.color &&
+          target.type !== 'k' &&
+          !isSaitama(target) &&
+          !isProtectedByUnlimitedVoid(target, piece.color, next)
+        ) {
+          const targetRow = target.row;
+          const targetCol = target.col;
+          removePiece(target);
+          // King Crimson time-skips directly onto the obliterated target's square
+          piece.row = targetRow;
+          piece.col = targetCol;
+          piece.hasMoved = true;
+          // Shave 1 turn off Time Erase cooldown on a lethal ambush chop
+          if ((piece.cooldowns.time_erase ?? 0) > 0) {
+            piece.cooldowns.time_erase = Math.max(0, (piece.cooldowns.time_erase ?? 0) - 1);
+          }
+          vfxSquares = [{ row: targetRow, col: targetCol }];
+          san = `Crimson Chop x${squareToAlgebraic(targetRow, targetCol)}`;
+        }
+        break;
+      }
+
+      case 'laser_eye': {
+        const target = getPieceAt(next.pieces, move.toRow, move.toCol);
+        vfxSquares = [{ row: move.toRow, col: move.toCol }];
+        if (target && target.color !== piece.color && target.type !== 'k') {
+          if (target.type === 'r') {
+            if (target.row === 7 && target.col === 7) next.castling.wK = false;
+            if (target.row === 7 && target.col === 0) next.castling.wQ = false;
+            if (target.row === 0 && target.col === 7) next.castling.bK = false;
+            if (target.row === 0 && target.col === 0) next.castling.bQ = false;
+          }
+          removePiece(target);
+        }
+        san = `Laser Eye ${squareToAlgebraic(move.toRow, move.toCol)}`;
+        break;
+      }
+
+      case 'annihilation': {
+        const victims = next.pieces.filter((p) => p.id !== piece.id);
+        vfxSquares = victims.map((p) => ({ row: p.row, col: p.col }));
+        for (const v of victims) {
+          capturedPieces.push(v);
+        }
+        next.pieces = [piece];
+        next.activeZones = [];
+        next.extraTurnsRemaining = 0;
+        next.timeStopOwner = null;
+        next.timeStopSource = null;
+        next.enPassantTarget = null;
+        next.inCheck = null;
+        next.status = 'levy_annihilation';
+        next.winner = moverColor;
+        next.lastMove = {
+          fromRow: piece.row,
+          fromCol: piece.col,
+          toRow: piece.row,
+          toCol: piece.col,
+          skillId: 'annihilation',
+        };
+        san = 'Annihilation';
+        return {
+          state: next,
+          capturedPieces,
+          san,
+          vfxSquares,
+        };
+      }
     }
 
     next.lastMove = {
@@ -1683,6 +2091,91 @@ export function applyMoveUnchecked(
   uci = `${fromAlg}${toAlg}${move.promotion ?? ''}`;
 
   const directVictim = getPieceAt(next.pieces, move.toRow, move.toCol);
+  const attemptedVictim = move.isEnPassant
+    ? getPieceAt(next.pieces, move.fromRow, move.toCol)
+    : directVictim;
+
+  // Levy Gotham Phase 1 Trap: attempting to capture an UNDEFENDED Phase 1 Levy rejects the capture,
+  // awakens Levy into Phase 2, and counter-lasers the attacking piece on its own square!
+  if (
+    !options?.blindToLevyTrap &&
+    attemptedVictim &&
+    attemptedVictim.color !== piece.color &&
+    attemptedVictim.tier === 'anime' &&
+    attemptedVictim.heroId === 'levy_gotham' &&
+    !attemptedVictim.awakened &&
+    !isPieceDefendedByAlly(prevState, attemptedVictim)
+  ) {
+    const attackerSnapshot: Piece = {
+      ...piece,
+      cooldowns: { ...piece.cooldowns },
+      usedOnce: { ...piece.usedOnce },
+    };
+    attemptedVictim.awakened = true;
+    attemptedVictim.hasMoved = true;
+
+    if (piece.type === 'k') {
+      if (piece.color === 'w') {
+        next.castling.wK = false;
+        next.castling.wQ = false;
+      } else {
+        next.castling.bK = false;
+        next.castling.bQ = false;
+      }
+    }
+    if (piece.type === 'r') {
+      if (piece.row === 7 && piece.col === 7) next.castling.wK = false;
+      if (piece.row === 7 && piece.col === 0) next.castling.wQ = false;
+      if (piece.row === 0 && piece.col === 7) next.castling.bK = false;
+      if (piece.row === 0 && piece.col === 0) next.castling.bQ = false;
+    }
+
+    removePiece(piece);
+    next.enPassantTarget = null;
+    next.lastMove = {
+      fromRow: move.fromRow,
+      fromCol: move.fromCol,
+      toRow: attemptedVictim.row,
+      toCol: attemptedVictim.col,
+    };
+    san = `Levy Awakens! (${fromAlg}⚡)`;
+
+    finishTurnProgression(
+      next,
+      moverColor,
+      capturedPieces,
+      true,
+      true,
+      skipTerminationCheck,
+      shrineSlashSquares,
+      shrineSlashedPieceIds,
+      false,
+      options
+    );
+
+    return {
+      state: next,
+      capturedPieces,
+      san,
+      uci,
+      vfxSquares: [
+        { row: attemptedVictim.row, col: attemptedVictim.col },
+        { row: move.fromRow, col: move.fromCol },
+      ],
+      levyAwakening: {
+        levyId: attemptedVictim.id,
+        levyRow: attemptedVictim.row,
+        levyCol: attemptedVictim.col,
+        attackerPiece: attackerSnapshot,
+        fromRow: move.fromRow,
+        fromCol: move.fromCol,
+      },
+      pushedPieces,
+      shrineSlashSquares,
+      shrineSlashedPieceIds,
+    };
+  }
+
   let wasCapture = false;
 
   if (move.isEnPassant) {
@@ -1820,8 +2313,8 @@ export function applyMoveUnchecked(
       }
     }
 
-    if (piece.tier === 'anime' && piece.heroId === 'dio') {
-      for (const key of ['za_warudo', 'road_roller'] as const) {
+    if (piece.tier === 'anime' && (piece.heroId === 'dio' || piece.heroId === 'jotaro')) {
+      for (const key of ['za_warudo', 'road_roller', 'star_finger'] as const) {
         if ((piece.cooldowns[key] ?? 0) > 0) {
           piece.cooldowns[key] = Math.max(0, (piece.cooldowns[key] ?? 0) - 1);
         }
@@ -1838,6 +2331,12 @@ export function applyMoveUnchecked(
           ? 'Sukuna '
           : piece.heroId === 'saitama'
           ? 'Saitama '
+          : piece.heroId === 'king_crimson'
+          ? 'Diavolo '
+          : piece.heroId === 'jotaro'
+          ? 'Jotaro '
+          : piece.heroId === 'levy_gotham'
+          ? 'Levy '
           : 'DIO '
         : '';
     const pieceLetter =
@@ -2117,6 +2616,10 @@ export function generateLegalMoves(
     if (includeSkills) {
       const skillMoves = generateSkillMovesForPiece(state, piece, options);
       for (const sm of skillMoves) {
+        if (sm.skillId === 'annihilation') {
+          legal.push(sm);
+          continue;
+        }
         const sim = applyMoveUnchecked(state, sm, true, options).state;
         const simKing = getKing(sim.pieces, color);
         if (!simKing) continue;
@@ -2291,6 +2794,75 @@ export function isStrictlyOrthodoxPosition(state: GameState): boolean {
 export function toOrthodoxFen(state: GameState): string | null {
   if (!isStrictlyOrthodoxPosition(state)) return null;
   return buildSanitizedFenFromPieces(state.pieces, state.turn, state.castling, state.enPassantTarget, state.halfmoveClock, state.fullmoveNumber);
+}
+
+/**
+ * Stockfish Blindness Adapter for Phase 1 Levy Gotham:
+ * When the board is otherwise strictly orthodox and contains only unawakened Phase 1 Levy Gotham
+ * piece(s) (which behave identically to standard Pawns), encodes Phase 1 Levy as a standard Pawn
+ * ('P' / 'p') so Stockfish 19 evaluates him as a normal 1-point pawn and naturally falls for
+ * undefended blunder traps.
+ */
+export function toPhase1LevyStockfishFen(state: GameState): string | null {
+  if (state.activeZones.length > 0) return null;
+  if (state.extraTurnsRemaining > 0) return null;
+
+  let hasPhase1Levy = false;
+  let wKings = 0;
+  let bKings = 0;
+  let wCount = 0;
+  let bCount = 0;
+  let wPawns = 0;
+  let bPawns = 0;
+  const projected: Piece[] = [];
+
+  for (const p of state.pieces) {
+    const isPhase1Levy =
+      p.tier === 'anime' && p.heroId === 'levy_gotham' && !p.awakened && p.type === 'p';
+    if (isPhase1Levy) {
+      hasPhase1Levy = true;
+    } else if (p.tier !== 'standard' || p.heroId) {
+      return null;
+    }
+
+    if (p.color === 'w') {
+      wCount += 1;
+      if (p.type === 'k') wKings += 1;
+      if (p.type === 'p') {
+        wPawns += 1;
+        if (p.row === 0 || p.row === 7) return null;
+      }
+    } else {
+      bCount += 1;
+      if (p.type === 'k') bKings += 1;
+      if (p.type === 'p') {
+        bPawns += 1;
+        if (p.row === 0 || p.row === 7) return null;
+      }
+    }
+
+    projected.push(
+      isPhase1Levy
+        ? { ...p, type: 'p', tier: 'standard', heroId: undefined, awakened: false }
+        : p
+    );
+  }
+
+  if (!hasPhase1Levy) return null;
+  if (wKings !== 1 || bKings !== 1) return null;
+  if (wCount > 16 || bCount > 16 || wPawns > 8 || bPawns > 8) return null;
+
+  const nonMover = oppositeColor(state.turn);
+  if (isKingInCheck(state, nonMover)) return null;
+
+  return buildSanitizedFenFromPieces(
+    projected,
+    state.turn,
+    state.castling,
+    state.enPassantTarget,
+    state.halfmoveClock,
+    state.fullmoveNumber
+  );
 }
 
 /**
@@ -2641,6 +3213,57 @@ export function createModeState(
       break;
     }
 
+    case 'king_crimson_lab': {
+      whitePieces = buildStandardArmy('w', 'standard');
+      blackPieces = buildStandardArmy('b', 'standard');
+      const whiteHero: AnimeHeroId = flip ? 'dio' : 'king_crimson';
+      const blackHero: AnimeHeroId = flip ? 'king_crimson' : 'dio';
+      whitePieces = whitePieces.map((p) =>
+        p.type === 'q'
+          ? makePiece('w', whiteHero === 'dio' ? 'b' : 'q', p.row, p.col, 'anime', whiteHero)
+          : p
+      );
+      blackPieces = blackPieces.map((p) =>
+        p.type === 'q'
+          ? makePiece('b', blackHero === 'dio' ? 'b' : 'q', p.row, p.col, 'anime', blackHero)
+          : p
+      );
+      break;
+    }
+
+    case 'jotaro_vs_dio': {
+      whitePieces = buildStandardArmy('w', 'standard');
+      blackPieces = buildStandardArmy('b', 'standard');
+      const whiteHero: AnimeHeroId = flip ? 'dio' : 'jotaro';
+      const blackHero: AnimeHeroId = flip ? 'jotaro' : 'dio';
+      whitePieces = whitePieces.map((p) =>
+        p.type === 'q' ? makePiece('w', 'b', p.row, p.col, 'anime', whiteHero) : p
+      );
+      blackPieces = blackPieces.map((p) =>
+        p.type === 'q' ? makePiece('b', 'b', p.row, p.col, 'anime', blackHero) : p
+      );
+      break;
+    }
+
+    case 'levy_gotham_lab': {
+      whitePieces = buildStandardArmy('w', 'standard');
+      blackPieces = buildStandardArmy('b', 'standard');
+      if (!flip) {
+        whitePieces = whitePieces.map((p) =>
+          p.type === 'p' && p.row === 6 && p.col === 4
+            ? makePiece('w', 'p', p.row, p.col, 'anime', 'levy_gotham')
+            : p
+        );
+      } else {
+        blackPieces = blackPieces.map((p) =>
+          p.type === 'p' && p.row === 1 && p.col === 4
+            ? makePiece('b', 'p', p.row, p.col, 'anime', 'levy_gotham')
+            : p
+        );
+      }
+      break;
+    }
+
     default:
       whitePieces = buildStandardArmy('w', 'standard');
       blackPieces = buildStandardArmy('b', 'standard');
@@ -2660,6 +3283,12 @@ export function getPieceDisplayName(piece: Piece): string {
         return 'Saitama';
       case 'dio':
         return 'DIO';
+      case 'jotaro':
+        return 'Jotaro Kujo';
+      case 'king_crimson':
+        return 'Diavolo';
+      case 'levy_gotham':
+        return piece.awakened ? 'Levy Gotham (Awakened)' : 'Levy Gotham';
     }
   }
   const typeNames: Record<PieceType, string> = {
@@ -2685,6 +3314,7 @@ export function computeMaterialSummary(pieces: Piece[]): {
     if (p.tier === 'anime') {
       if (p.heroId === 'saitama') return 12;
       if (p.heroId === 'gojo' || p.heroId === 'sukuna') return 11;
+      if (p.heroId === 'king_crimson') return 10;
       return 8;
     }
     const base = PIECE_MATERIAL_VALUES[p.type];

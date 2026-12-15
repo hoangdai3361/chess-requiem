@@ -81,6 +81,9 @@ const HERO_BASE_TYPES: Record<AnimeHeroId, PieceType> = {
   sukuna: 'q',
   saitama: 'q',
   dio: 'b',
+  jotaro: 'b',
+  king_crimson: 'q',
+  levy_gotham: 'p',
 };
 
 function makeDeterministicPiece(
@@ -134,13 +137,20 @@ export function createOnlineModeState(mode: OnlineModeId, matchSeed: number): Ga
 
   if (mode === 'anime_chaos') {
     const rng = createSeededRng(matchSeed);
-    // Collect all 15 non-King slots on White's side (rows 6 and 7, excluding King at (7, 4))
+    // Pick a mirrored pawn slot (row 6 for White, row 1 for Black) for Levy Gotham
+    // so Phase 1 Levy always starts as a valid Pawn (never on rank 1 or 8)
+    const levyCol = Math.floor(rng() * 8);
+    const levyWhiteSlot = { row: 6, col: levyCol };
+
+    // Collect the remaining 14 non-King slots on White's side (rows 6 and 7, excluding King (7,4) and Levy's slot)
     const candidateSlots: Array<{ row: number; col: number }> = [];
     for (let col = 0; col < 8; col++) {
       if (col !== 4) {
         candidateSlots.push({ row: 7, col });
       }
-      candidateSlots.push({ row: 6, col });
+      if (col !== levyCol) {
+        candidateSlots.push({ row: 6, col });
+      }
     }
 
     // Fisher-Yates shuffle using seeded PRNG
@@ -151,11 +161,13 @@ export function createOnlineModeState(mode: OnlineModeId, matchSeed: number): Ga
       candidateSlots[j] = tmp;
     }
 
-    const heroes: AnimeHeroId[] = ['gojo', 'sukuna', 'saitama', 'dio'];
-    const chosen = candidateSlots.slice(0, heroes.length);
+    const otherHeroes: AnimeHeroId[] = ['gojo', 'sukuna', 'saitama', 'dio'];
+    const placements: Array<{ heroId: AnimeHeroId; whiteSlot: { row: number; col: number } }> = [
+      ...otherHeroes.map((heroId, idx) => ({ heroId, whiteSlot: candidateSlots[idx] })),
+      { heroId: 'levy_gotham', whiteSlot: levyWhiteSlot },
+    ];
 
-    heroes.forEach((heroId, idx) => {
-      const whiteSlot = chosen[idx];
+    placements.forEach(({ heroId, whiteSlot }) => {
       const blackSlot = { row: 7 - whiteSlot.row, col: whiteSlot.col };
       const baseType = HERO_BASE_TYPES[heroId];
 
@@ -267,8 +279,13 @@ export function mirrorPieceSpecs(specs: PrivateRoomPieceSpec[]): PrivateRoomPiec
 /**
  * Duration (ms) to pause both players' clocks while an anime/tier cutscene plays out.
  */
-export function getActionCutsceneMs(type: OnlineActionType, move?: ChessMove | null): number {
+export function getActionCutsceneMs(
+  type: OnlineActionType,
+  move?: ChessMove | null,
+  extra?: { levyAwakening?: boolean }
+): number {
   if (type === 'rewind') return 1400;
+  if (extra?.levyAwakening) return 2100;
   if (type !== 'skill' || !move?.skillId) return 0;
   switch (move.skillId) {
     case 'unlimited_void':
@@ -281,10 +298,20 @@ export function getActionCutsceneMs(type: OnlineActionType, move?: ChessMove | n
       return 3600;
     case 'za_warudo':
       return 3300;
+    case 'annihilation':
+      return 2800;
+    case 'time_erase':
+      return 2300;
+    case 'crimson_chop':
+      return 1250;
     case 'serious_punch':
       return 1450;
     case 'hollow_purple':
       return 1350;
+    case 'star_finger':
+      return 1350;
+    case 'laser_eye':
+      return 950;
     case 'cleave':
       return 950;
     case 'warp_strike':
@@ -489,10 +516,17 @@ export function getBoardOrientationColors(flipped: boolean): {
  * `auth.currentUser?.uid`. Returns `null` if unsigned or not a match participant.
  */
 export function deriveOnlineMatchColor(
-  match: { whiteUid?: string | null; blackUid?: string | null } | null | undefined,
+  match: {
+    whiteUid?: string | null;
+    blackUid?: string | null;
+    activeTurn?: Color | null;
+  } | null | undefined,
   currentUid: string | null | undefined
 ): Color | null {
   if (!match || !currentUid) return null;
+  if (match.whiteUid === currentUid && match.blackUid === currentUid) {
+    return match.activeTurn === 'b' ? 'b' : 'w';
+  }
   return match.whiteUid === currentUid
     ? 'w'
     : match.blackUid === currentUid

@@ -6,11 +6,13 @@ import {
   FILES,
   getAreaSquares,
   getCleaveTargets,
+  getCrimsonChopTargets,
   getHollowPurpleRay,
   getPieceAt,
   getPieceDisplayName,
   getSeriousPunchCone,
   getShieldBashTargets,
+  getStarFingerRay,
   isSaitama,
   isValidRoadRollerAnchor,
   RANKS,
@@ -49,6 +51,15 @@ import {
   SeriousTableFlipVfx,
 } from './SaitamaVfx';
 import {
+  KingCrimsonCaptureVfx,
+  KingCrimsonChopVfx,
+  DiavoloBoardShatterLayer,
+  DiavoloMovingVoidBackdrop,
+  KingCrimsonMoveVfx,
+  KingCrimsonTimeEraseField,
+  KingCrimsonTimeEraseVfx,
+} from './KingCrimsonVfx';
+import {
   DioCaptureVfx,
   DioTimeSkipMoveVfx,
   GojoCaptureVfx,
@@ -60,7 +71,13 @@ import { HollowPurpleVfx } from './HollowPurpleVfx';
 import { MoveBadgeIcon } from './MoveBadgeIcon';
 import { DyingPiece, PieceLayer } from './PieceLayer';
 import { RoadRollerVfx } from './RoadRollerVfx';
+import { StarFingerVfx } from './StarFingerVfx';
 import { CleaveVfx } from './CleaveVfx';
+import {
+  LevyAnnihilationVignette,
+  LevyAwakeningVfx,
+  LevyLaserEyeVfx,
+} from './LevyGothamVfx';
 
 export interface BoardReviewOverlay {
   fromRow: number;
@@ -143,6 +160,17 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
   const [userArrows, setUserArrows] = useState<BoardAnnotationArrow[]>([]);
   const rightDragOriginRef = useRef<{ row: number; col: number } | null>(null);
 
+  useEffect(() => {
+    if (state.fullmoveNumber === 1 && state.halfmoveClock === 0 && !state.lastMove) {
+      setCoralSquares(new Set());
+      setUserArrows([]);
+      setDraggingPieceId(null);
+      setDragPos(null);
+      setHoverSq(null);
+      dragStartRef.current = null;
+    }
+  }, [state.fullmoveNumber, state.halfmoveClock, state.lastMove]);
+
   const selectedPiece = useMemo(
     () => state.pieces.find((p) => p.id === selectedPieceId) ?? null,
     [state.pieces, selectedPieceId]
@@ -209,6 +237,15 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
       }
       case 'cleave': {
         for (const t of getCleaveTargets(state, piece)) {
+          valid.add(`${t.row},${t.col}`);
+          if (hoverSq && hoverSq.row === t.row && hoverSq.col === t.col) {
+            telegraph.add(`${t.row},${t.col}`);
+          }
+        }
+        break;
+      }
+      case 'crimson_chop': {
+        for (const t of getCrimsonChopTargets(state, piece)) {
           valid.add(`${t.row},${t.col}`);
           if (hoverSq && hoverSq.row === t.row && hoverSq.col === t.col) {
             telegraph.add(`${t.row},${t.col}`);
@@ -298,6 +335,45 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
           for (const sq of getAreaSquares(hoverSq.row, hoverSq.col, 2)) {
             telegraph.add(`${sq.row},${sq.col}`);
           }
+        }
+        break;
+      }
+      case 'star_finger': {
+        const dirs = [
+          [-1, 0],
+          [1, 0],
+          [0, -1],
+          [0, 1],
+          [-1, -1],
+          [-1, 1],
+          [1, -1],
+          [1, 1],
+        ];
+        for (const [dr, dc] of dirs) {
+          for (const sq of getStarFingerRay(piece.row, piece.col, dr, dc)) {
+            valid.add(`${sq.row},${sq.col}`);
+          }
+        }
+        if (hoverSq && (hoverSq.row !== piece.row || hoverSq.col !== piece.col)) {
+          const drRaw = hoverSq.row - piece.row;
+          const dcRaw = hoverSq.col - piece.col;
+          const isOrthoOrDiag = drRaw === 0 || dcRaw === 0 || Math.abs(drRaw) === Math.abs(dcRaw);
+          if (isOrthoOrDiag) {
+            for (const sq of getStarFingerRay(piece.row, piece.col, Math.sign(drRaw), Math.sign(dcRaw))) {
+              telegraph.add(`${sq.row},${sq.col}`);
+            }
+          }
+        }
+        break;
+      }
+      case 'laser_eye': {
+        for (let r = 0; r < 8; r++) {
+          for (let c = 0; c < 8; c++) {
+            valid.add(`${r},${c}`);
+          }
+        }
+        if (hoverSq) {
+          telegraph.add(`${hoverSq.row},${hoverSq.col}`);
         }
         break;
       }
@@ -758,10 +834,15 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
     ? state.pieces.find((p) => p.color === state.inCheck && p.type === 'k')
     : null;
 
+  const isTimeEraseActive =
+    state.extraTurnsRemaining > 0 && state.timeStopSource === 'time_erase';
+  const activeTimeEraseVfx = vfxList.find((v) => v.kind === 'time_erase');
+
   return (
     <div
       ref={boardRef}
       data-testid="chess-board"
+      data-time-erase-void={isTimeEraseActive ? 'true' : undefined}
       onContextMenu={(e) => e.preventDefault()}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
@@ -769,11 +850,18 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
       onPointerLeave={() => setHoverSq(null)}
       className="relative aspect-square w-full overflow-hidden rounded-[4px] shadow-[0_8px_28px_rgba(0,0,0,0.45)] select-none touch-none"
       style={{
-        outline: skin.borderAccent ? `2px solid ${skin.borderAccent}` : '1px solid rgba(0,0,0,0.45)',
+        outline: isTimeEraseActive
+          ? '2px solid rgba(244, 63, 94, 0.85)'
+          : skin.borderAccent
+          ? `2px solid ${skin.borderAccent}`
+          : '1px solid rgba(0,0,0,0.45)',
       }}
     >
+      {/* Diavolo: Time Erase — Continuous Moving Cosmic Void (z-0, behind dissolved squares) */}
+      {isTimeEraseActive && <DiavoloMovingVoidBackdrop />}
+
       {/* 8x8 Square Grid */}
-      <div className="grid h-full w-full grid-cols-8 grid-rows-8">
+      <div className="relative z-[1] grid h-full w-full grid-cols-8 grid-rows-8">
         {Array.from({ length: 64 }).map((_, idx) => {
           const dRow = Math.floor(idx / 8);
           const dCol = idx % 8;
@@ -828,9 +916,18 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
                 selectedOnPointerDownRef.current = null;
                 onSquareClick(row, col);
               }}
-              className="relative flex h-full w-full items-center justify-center p-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#81b64c]"
+              className="relative flex h-full w-full items-center justify-center p-0 transition-[background-color,box-shadow] duration-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#81b64c]"
               style={{
-                backgroundColor: isLight ? skin.light : skin.dark,
+                backgroundColor: isTimeEraseActive
+                  ? isLight
+                    ? 'rgba(225, 29, 72, 0.13)'
+                    : 'rgba(10, 2, 14, 0.34)'
+                  : isLight
+                  ? skin.light
+                  : skin.dark,
+                boxShadow: isTimeEraseActive
+                  ? 'inset 0 0 0 1px rgba(251, 113, 133, 0.16)'
+                  : undefined,
               }}
             >
               {/* Last move highlight (tinted subtly by review classification when reviewing) */}
@@ -867,7 +964,13 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
               {dCol === 0 && (
                 <span
                   className="pointer-events-none absolute top-[2px] left-[3px] text-[10px] font-bold leading-none sm:text-[11px]"
-                  style={{ color: isLight ? skin.coordLight : skin.coordDark }}
+                  style={{
+                    color: isTimeEraseActive
+                      ? 'rgba(253, 164, 175, 0.88)'
+                      : isLight
+                      ? skin.coordLight
+                      : skin.coordDark,
+                  }}
                 >
                   {RANKS[row]}
                 </span>
@@ -875,7 +978,13 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
               {dRow === 7 && (
                 <span
                   className="pointer-events-none absolute right-[3px] bottom-[2px] text-[10px] font-bold leading-none sm:text-[11px]"
-                  style={{ color: isLight ? skin.coordLight : skin.coordDark }}
+                  style={{
+                    color: isTimeEraseActive
+                      ? 'rgba(253, 164, 175, 0.88)'
+                      : isLight
+                      ? skin.coordLight
+                      : skin.coordDark,
+                  }}
                 >
                   {FILES[col]}
                 </span>
@@ -884,6 +993,18 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
           );
         })}
       </div>
+
+      {/* Diavolo: Time Erase — Whole-Board 64-Tile Shatter & Dissolve Layer (z-12: above moving void, strictly below pieces) */}
+      {activeTimeEraseVfx && (
+        <DiavoloBoardShatterLayer
+          key={`shatter-${activeTimeEraseVfx.id}`}
+          originRow={activeTimeEraseVfx.originRow}
+          originCol={activeTimeEraseVfx.originCol}
+          flipped={flipped}
+          lightColor={skin.light}
+          darkColor={skin.dark}
+        />
+      )}
 
       {/* Domain Expansion: Unified Unlimited Void Layer (z-10: strictly ABOVE board skin, strictly BELOW pieces) */}
       {renderedUv && uvOriginSq && (
@@ -961,7 +1082,9 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
                   {isSelected && (
                     <span
                       className={
-                        isUvActive
+                        isTimeEraseActive
+                          ? 'pointer-events-none absolute inset-0 bg-rose-400/26 ring-1 ring-inset ring-rose-200/70'
+                          : isUvActive
                           ? 'pointer-events-none absolute inset-0 bg-white/14 ring-1 ring-inset ring-white/35'
                           : 'pointer-events-none absolute inset-0 bg-[#f6f669]/65'
                       }
@@ -1009,7 +1132,9 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
                     pieceHere && pieceHere.color !== state.turn ? (
                       <span
                         className={
-                          isUvActive
+                          isTimeEraseActive
+                            ? 'pointer-events-none absolute inset-[8%] rounded-full border-[4px] border-rose-200/75 shadow-[0_0_12px_rgba(244,63,94,0.6)]'
+                            : isUvActive
                             ? 'pointer-events-none absolute inset-[10%] rounded-full border-[3.5px] border-white/35'
                             : 'pointer-events-none absolute inset-[6%] rounded-full border-[5px] border-black/22'
                         }
@@ -1017,7 +1142,9 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
                     ) : (
                       <span
                         className={
-                          isUvActive
+                          isTimeEraseActive
+                            ? 'pointer-events-none h-[26%] w-[26%] rounded-full bg-rose-200/60 ring-1 ring-rose-500/50 shadow-[0_0_10px_rgba(244,63,94,0.65)]'
+                            : isUvActive
                             ? 'pointer-events-none h-[22%] w-[22%] rounded-full bg-white/32 ring-1 ring-black/25'
                             : 'pointer-events-none h-[30%] w-[30%] rounded-full bg-black/22'
                         }
@@ -1032,6 +1159,8 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
                       className={`pointer-events-none absolute inset-[-8%] animate-ping rounded-full border-[4px] ${
                         knockbackImpactSquare?.heroId === 'gojo'
                           ? 'border-sky-400 bg-sky-400/30 shadow-[0_0_24px_rgba(56,189,248,0.85)]'
+                          : knockbackImpactSquare?.heroId === 'king_crimson'
+                          ? 'border-rose-500 bg-rose-500/30 shadow-[0_0_24px_rgba(244,63,94,0.9)]'
                           : 'border-amber-400 bg-amber-400/30 shadow-[0_0_24px_rgba(251,191,36,0.85)]'
                       }`}
                     />
@@ -1078,6 +1207,7 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
       {/* Time Stop (ZA WARUDO!) board-only greyscale overlay over squares & pieces */}
       {state.extraTurnsRemaining > 0 &&
         state.timeStopSource !== 'unlimited_void' &&
+        state.timeStopSource !== 'time_erase' &&
         !timeStopVisualDelayed && (
         <div
           data-testid="timestop-greyscale"
@@ -1089,6 +1219,15 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
           }}
         />
       )}
+
+      {/* King Crimson: Time Erase persistent crimson void overlay */}
+      {state.extraTurnsRemaining > 0 && state.timeStopSource === 'time_erase' && (
+        <KingCrimsonTimeEraseField remainingTurns={state.extraTurnsRemaining} />
+      )}
+
+      {/* Levy Gotham: Annihilation creepy dark vignette / crimson-shadow border shader */}
+      {(state.status === 'levy_annihilation' ||
+        vfxList.some((v) => v.kind === 'annihilation')) && <LevyAnnihilationVignette intense />}
 
       {/* Arrows SVG Layer (User Orange Right-Drag Arrows + Best Move Green Arrow + Threat Red Arrow) */}
       <svg
@@ -1358,6 +1497,41 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
               return <DioCaptureVfx key={vfx.id} origin={origin} target={target} />;
             }
 
+            if (vfx.kind === 'king_crimson_move') {
+              const target = sqCenter(
+                vfx.targetRow ?? vfx.originRow,
+                vfx.targetCol ?? vfx.originCol
+              );
+              return <KingCrimsonMoveVfx key={vfx.id} origin={origin} target={target} />;
+            }
+
+            if (vfx.kind === 'king_crimson_capture') {
+              const target = sqCenter(
+                vfx.targetRow ?? vfx.originRow,
+                vfx.targetCol ?? vfx.originCol
+              );
+              return <KingCrimsonCaptureVfx key={vfx.id} origin={origin} target={target} />;
+            }
+
+            if (vfx.kind === 'time_erase') {
+              return <KingCrimsonTimeEraseVfx key={vfx.id} origin={origin} />;
+            }
+
+            if (vfx.kind === 'crimson_chop') {
+              const target = sqCenter(
+                vfx.targetRow ?? vfx.squares?.[0]?.row ?? vfx.originRow,
+                vfx.targetCol ?? vfx.squares?.[0]?.col ?? vfx.originCol
+              );
+              return (
+                <KingCrimsonChopVfx
+                  key={vfx.id}
+                  vfx={vfx}
+                  origin={origin}
+                  target={target}
+                />
+              );
+            }
+
             if (vfx.kind === 'road_roller' && vfx.squares && vfx.squares.length > 0) {
               return (
                 <RoadRollerVfx
@@ -1366,6 +1540,17 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
                   origin={origin}
                   flipped={flipped}
                   pieceSkin={pieceSkin}
+                />
+              );
+            }
+
+            if (vfx.kind === 'star_finger') {
+              return (
+                <StarFingerVfx
+                  key={vfx.id}
+                  vfx={vfx}
+                  origin={origin}
+                  sqCenter={sqCenter}
                 />
               );
             }
@@ -1385,6 +1570,41 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
                   pieceSkin={pieceSkin}
                 />
               );
+            }
+
+            if (vfx.kind === 'levy_awakening') {
+              const target = sqCenter(
+                vfx.targetRow ?? vfx.originRow,
+                vfx.targetCol ?? vfx.originCol
+              );
+              return (
+                <LevyAwakeningVfx
+                  key={vfx.id}
+                  vfx={vfx}
+                  origin={{ x: (origin.x / 800) * 100, y: (origin.y / 800) * 100 }}
+                  target={{ x: (target.x / 800) * 100, y: (target.y / 800) * 100 }}
+                  pieceSkin={pieceSkin}
+                />
+              );
+            }
+
+            if (vfx.kind === 'laser_eye') {
+              const target = sqCenter(
+                vfx.targetRow ?? vfx.originRow,
+                vfx.targetCol ?? vfx.originCol
+              );
+              return (
+                <LevyLaserEyeVfx
+                  key={vfx.id}
+                  origin={{ x: (origin.x / 800) * 100, y: (origin.y / 800) * 100 }}
+                  target={{ x: (target.x / 800) * 100, y: (target.y / 800) * 100 }}
+                />
+              );
+            }
+
+            if (vfx.kind === 'annihilation') {
+              // Full-screen blinking blackout strobe is rendered at top level in App.tsx
+              return null;
             }
 
             // Tile-based bursts (Cleave, Malevolent Shrine, Serious Punch, Table Flip, Shockwave, Shield Bash)

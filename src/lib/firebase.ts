@@ -1,12 +1,27 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
+import { getDatabase, goOffline } from 'firebase/database';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
-import firebaseConfig from '../../firebase-applet-config.json';
 
-export const firebaseApp = initializeApp(firebaseConfig);
+const firebaseConfig = {
+  apiKey: "AIzaSyCqIV93EqkwPICYYmD4XQ5kAKOAd8gWjgw",
+  authDomain: "chess-requiem.firebaseapp.com",
+  databaseURL: "https://chess-requiem-default-rtdb.asia-southeast1.firebasedatabase.app",
+  projectId: "chess-requiem",
+  storageBucket: "chess-requiem.firebasestorage.app",
+  messagingSenderId: "1097564669458",
+  appId: "1:1097564669458:web:2cfa217ae6a2835f86facb",
+  measurementId: "G-HVLM9QF7JM"
+};
 
-export const db = getFirestore(firebaseApp, firebaseConfig.firestoreDatabaseId);
-export const auth = getAuth(firebaseApp);
+export const app = initializeApp(firebaseConfig);
+export const firebaseApp = app;
+
+export const db = getFirestore(app);
+export const rtdb = getDatabase(app, firebaseConfig.databaseURL);
+// Start RTDB disconnected by default so startup, menus, Stockfish 19, and local play use 0 Spark connection slots.
+goOffline(rtdb);
+export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 
 export enum OperationType {

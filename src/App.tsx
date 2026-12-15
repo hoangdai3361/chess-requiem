@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged } from 'firebase/auth';
+import { goOffline, goOnline, onValue, ref } from 'firebase/database';
 import { CoachSpeechTone, coachVoice, CoachVoiceInfo } from './audio/coachVoice';
 import { soundEngine } from './audio/soundEngine';
 import { DioTimeSkipScreenOverlay } from './components/AnimeMoveVfx';
@@ -10,6 +11,7 @@ import { ChessPlayersPanel } from './components/ChessPlayersPanel';
 import { CoachReviewPanel, RetryFeedbackState } from './components/CoachReviewPanel';
 import { EvalBar } from './components/EvalBar';
 import { GameReviewModal } from './components/GameReviewModal';
+import { LevyAnnihilationVfx } from './components/LevyGothamVfx';
 import { OnlineAccountModal } from './components/OnlineAccountModal';
 import { AdminTagBadge, OnlineChatBar } from './components/OnlineChatBar';
 import { OnlineLobbyPanel } from './components/OnlineLobbyPanel';
@@ -22,7 +24,7 @@ import { StatisticsModal } from './components/StatisticsModal';
 import { WelcomeModal } from './components/WelcomeModal';
 import { isSpecialCodexPiece } from './data/pieceCodex';
 import { ChessPieceSvg } from './data/skins';
-import { auth, extractReadableErrorMessage, testFirestoreConnection } from './lib/firebase';
+import { auth, extractReadableErrorMessage, rtdb, testFirestoreConnection } from './lib/firebase';
 import { fetchUserProfile, signOutOnlineAccount, updateUserAvatar } from './multiplayer/account';
 import {
   sendMatchChatMessage,
@@ -36,14 +38,21 @@ import {
   claimOnlineTimeout,
   commitOnlineActionTransaction,
   createPrivateRoom,
+  declinePrivateRoomInvite,
   joinPrivateRoom,
   joinQuickMatchQueue,
   leavePrivateRoomGuest,
   leaveQuickMatchQueue,
+  lookupPlayerByUsername,
+  mergeIncomingMatchInvites,
   offerOrClearDrawOnline,
   requestOrAcceptRematchOnline,
   resignOnlineMatch,
+  sendPrivateRoomInvite,
+  sendPrivateRoomInviteByUsername,
   startPrivateRoomMatch,
+  subscribeIncomingMatchInvites,
+  subscribeIncomingMatchInvitesFirestore,
   subscribeMyQueueTicket,
   subscribeOnlineMatch,
   subscribePrivateRoom,
@@ -55,6 +64,7 @@ import {
 import {
   buildCustomOnlineState,
   createOnlineModeState,
+  deriveOnlineMatchColor,
   generateMatchSeed,
   getActionCutsceneMs,
   getBoardOrientationColors,
@@ -66,9 +76,19 @@ import {
   shouldFlipStagingBoard,
 } from './multiplayer/modes';
 import {
+  deriveLocalPlayerActivityStatus,
+  LivePresencePlayer,
   startPresenceHeartbeat,
   subscribeGlobalOnlinePresence,
+  updateLivePresenceStatus,
 } from './multiplayer/presence';
+import {
+  createRtdbLifecycleController,
+  RTDB_CAPACITY_FULL_MESSAGE,
+  RtdbLifecycleController,
+  RtdbLifecycleState,
+  waitForRtdbConnected,
+} from './multiplayer/rtdbConnection';
 import {
   acceptFriendRequest,
   addFriendByProfile,
@@ -87,12 +107,15 @@ import {
 import {
   ChatMessageEntry,
   isAdminUsername,
+  normalizeOnlineTimeControl,
   ONLINE_MODE_BY_ID,
+  ONLINE_TIME_CONTROLS,
   OnlineActionType,
   OnlineMatchDoc,
   OnlineModeId,
   OnlineTimeControl,
   OnlineUserProfile,
+  PlayerActivityStatus,
   PrivateRoomDoc,
   PrivateRoomPieceSpec,
   QueueCounts,
@@ -120,12 +143,14 @@ import {
   getBlockedCapturesForPiece,
   getCaptureBlockReason,
   getCleaveTargets,
+  getCrimsonChopTargets,
   getHollowPurpleRay,
   getMatchMoveCount,
   getPieceAt,
   getPieceById,
   getSeriousPunchCone,
   getShieldBashTargets,
+  getStarFingerRay,
   isStrictlyOrthodoxPosition,
   isValidRoadRollerAnchor,
   makePieceId,
@@ -160,7 +185,6 @@ import {
   loadMuted,
   loadPieceSkin,
   loadPlayerAvatar,
-  loadWelcomeSeen,
   resizeImageFileToAvatarDataUrl,
   saveBoardSkin,
   saveCoachVoicePrefs,
@@ -170,7 +194,6 @@ import {
   saveMuted,
   savePieceSkin,
   savePlayerAvatar,
-  saveWelcomeSeen,
 } from './utils/storage';
 import {
   appendMatchRecord,
@@ -220,6 +243,9 @@ const MODE_LABELS: Record<GameModeId, string> = {
   requiem_chaos: 'Requiem Chaos',
   gojo_vs_sukuna: 'Gojo vs Sukuna',
   anime_squad: 'Full Anime Squad',
+  king_crimson_lab: 'Diavolo Prototype',
+  jotaro_vs_dio: 'Jotaro vs DIO',
+  levy_gotham_lab: 'Levy Gotham',
   custom: 'Custom Position',
 };
 
@@ -334,7 +360,13 @@ export default function App() {
 
   // Right panel 4 tabs, Play hover menu & modals
   const [activeTab, setActiveTab] = useState<SideTabId>('new_game');
-  const [newGameSubTab, setNewGameSubTab] = useState<NewGameSubTab>('online');
+  const [newGameSubTab, setNewGameSubTab] = useState<NewGameSubTab>(() => {
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('room')) return 'online';
+    }
+    return 'bot';
+  });
   const [historySubTab, setHistorySubTab] = useState<HistorySubTab>('live');
   const [playMenuOpen, setPlayMenuOpen] = useState<boolean>(false);
   const [statsModalOpen, setStatsModalOpen] = useState<boolean>(false);
@@ -402,9 +434,22 @@ export default function App() {
   const [signedInUid, setSignedInUid] = useState<string | null>(null);
   const [globalOnlineCount, setGlobalOnlineCount] = useState<number | null>(null);
   const [onlineUids, setOnlineUids] = useState<Set<string>>(() => new Set());
+  const [rtdbStatusByUid, setRtdbStatusByUid] = useState<Map<string, PlayerActivityStatus>>(
+    () => new Map()
+  );
+  const [livePresencePlayers, setLivePresencePlayers] = useState<LivePresencePlayer[]>([]);
   const [friends, setFriends] = useState<FriendEntry[]>([]);
   const [incomingFriendRequests, setIncomingFriendRequests] = useState<FriendRequestEntry[]>([]);
   const [outgoingFriendRequests, setOutgoingFriendRequests] = useState<FriendRequestEntry[]>([]);
+  const [rtdbMatchInvites, setRtdbMatchInvites] = useState<PrivateRoomDoc[]>([]);
+  const [firestoreMatchInvites, setFirestoreMatchInvites] = useState<PrivateRoomDoc[]>([]);
+  const [declinedInviteCodes, setDeclinedInviteCodes] = useState<Set<string>>(() => new Set());
+  const seenInviteCodesRef = useRef<Set<string>>(new Set());
+  const invitesInitializedRef = useRef<boolean>(false);
+  const incomingMatchInvites = useMemo(
+    () => mergeIncomingMatchInvites(rtdbMatchInvites, firestoreMatchInvites, declinedInviteCodes),
+    [rtdbMatchInvites, firestoreMatchInvites, declinedInviteCodes]
+  );
   const [publicPlayers, setPublicPlayers] = useState<PublicPlayerEntry[]>([]);
   const [onlineProfile, setOnlineProfile] = useState<OnlineUserProfile | null>(null);
   const friendsRef = useRef<FriendEntry[]>([]);
@@ -416,11 +461,10 @@ export default function App() {
     if (params.get('autostart') === '1') return false;
     const rawRoom = params.get('room');
     if (rawRoom && normalizeRoomCode(rawRoom).length === 6) return false;
-    return !loadWelcomeSeen();
+    return true;
   });
   const [welcomeOpenWithDonate, setWelcomeOpenWithDonate] = useState<boolean>(false);
   const handleCloseWelcome = useCallback(() => {
-    saveWelcomeSeen(true);
     setWelcomeModalOpen(false);
     setWelcomeOpenWithDonate(false);
   }, []);
@@ -468,6 +512,26 @@ export default function App() {
 
   const lastSyncedVersionRef = useRef<number>(-1);
   const activeOnlineMatchIdRef = useRef<string | null>(null);
+  const pendingJoinSfxMatchIdRef = useRef<string | null>(null);
+  const leftOnlineMatchIdsRef = useRef<Set<string>>(new Set());
+  const rtdbControllerRef = useRef<RtdbLifecycleController | null>(null);
+  if (!rtdbControllerRef.current) {
+    rtdbControllerRef.current = createRtdbLifecycleController({
+      goOnline: () => goOnline(rtdb),
+      goOffline: () => goOffline(rtdb),
+      isBrowserOnline: () => (typeof navigator === 'undefined' ? true : navigator.onLine),
+      getVisibilityState: () =>
+        typeof document === 'undefined' || document.visibilityState !== 'hidden'
+          ? 'visible'
+          : 'hidden',
+      setTimer: (cb, ms) => window.setTimeout(cb, ms),
+      clearTimer: (id) => window.clearTimeout(Number(id)),
+    });
+  }
+  const [rtdbLifecycle, setRtdbLifecycle] = useState<RtdbLifecycleState>(() =>
+    rtdbControllerRef.current!.getState()
+  );
+  const [botMatchActive, setBotMatchActive] = useState<boolean>(false);
   const autoOrientedMatchKeyRef = useRef<string | null>(null);
   const prevEditorActiveRef = useRef<boolean>(false);
   const prevBotTabActiveRef = useRef<boolean>(false);
@@ -489,13 +553,15 @@ export default function App() {
   >(() => {});
 
   const myOnlineColor: Color | null = useMemo(() => {
-    if (!onlineMatch || !onlineProfile) return null;
-    if (onlineMatch.whiteUid === onlineProfile.uid) return 'w';
-    if (onlineMatch.blackUid === onlineProfile.uid) return 'b';
-    return null;
-  }, [onlineMatch, onlineProfile]);
+    if (!onlineMatch) return null;
+    const activeUid = auth.currentUser?.uid ?? onlineProfile?.uid ?? signedInUid ?? null;
+    return deriveOnlineMatchColor(onlineMatch, activeUid);
+  }, [onlineMatch, onlineProfile, signedInUid]);
 
   const isOnlineMatch = Boolean(onlineMatch && myOnlineColor);
+  const hasActiveOnlineSession = Boolean(
+    onlineMatchId || onlineMatch || hostedRoom || isSearchingOnline
+  );
 
   const friendUidSet = useMemo(
     () => new Set(friends.map((f) => f.friendUid)),
@@ -508,9 +574,10 @@ export default function App() {
   );
 
   const isPrivateRoomStaging = Boolean(
-    hostedRoom?.doc &&
-      (hostedRoom.doc.status === 'open' || hostedRoom.doc.status === 'ready') &&
-      !isOnlineMatch &&
+    hostedRoom &&
+      (!hostedRoom.doc ||
+        hostedRoom.doc.status === 'open' ||
+        hostedRoom.doc.status === 'ready') &&
       !coachReviewActive
   );
 
@@ -518,23 +585,26 @@ export default function App() {
     isPrivateRoomStaging &&
       hostedRoom?.doc?.status === 'ready' &&
       onlineProfile &&
-      hostedRoom.doc.hostUid === onlineProfile.uid
+      hostedRoom.doc.hostUid === onlineProfile.uid &&
+      !(activeTab === 'new_game' && newGameSubTab === 'editor')
   );
 
   const roomCustomState = useMemo(() => {
-    if (!hostedRoom?.doc || !isPrivateRoomStaging) return null;
+    if (!hostedRoom || !isPrivateRoomStaging) return null;
+    if (!hostedRoom.doc) {
+      return createOnlineModeState(onlineMode, 1);
+    }
     return buildCustomOnlineState(
       hostedRoom.doc.customPieces ?? [],
       hostedRoom.doc.customTurn ?? 'w'
     );
-  }, [hostedRoom?.doc, isPrivateRoomStaging]);
+  }, [hostedRoom, isPrivateRoomStaging, onlineMode]);
 
   const isEditorActive =
     activeTab === 'new_game' &&
     newGameSubTab === 'editor' &&
     !coachReviewActive &&
-    !isOnlineMatch &&
-    !isPrivateRoomStaging;
+    (!isOnlineMatch || onlineMatch?.status === 'finished');
 
   // Always place the player's side at the bottom of the board when entering or switching online match color
   useEffect(() => {
@@ -542,10 +612,13 @@ export default function App() {
       autoOrientedMatchKeyRef.current = null;
       return;
     }
-    const orientationKey = `${onlineMatch.id}:${myOnlineColor}`;
+    const isSelfMatch = onlineMatch.whiteUid === onlineMatch.blackUid;
+    const orientationKey = isSelfMatch
+      ? `${onlineMatch.id}:self`
+      : `${onlineMatch.id}:${myOnlineColor}`;
     if (autoOrientedMatchKeyRef.current !== orientationKey) {
       autoOrientedMatchKeyRef.current = orientationKey;
-      setFlipped(shouldFlipBoardForPlayer(myOnlineColor));
+      setFlipped(isSelfMatch ? false : shouldFlipBoardForPlayer(myOnlineColor));
     }
   }, [onlineMatch, myOnlineColor]);
 
@@ -653,18 +726,165 @@ export default function App() {
     return () => unsub();
   }, []);
 
-  // Broadcast live presence heartbeat & subscribe to global online players count & active UIDs
+  // Subscribe React state to the RTDB lifecycle controller & dispose on unmount
   useEffect(() => {
-    if (!signedInUid) {
+    const controller = rtdbControllerRef.current;
+    if (!controller) return;
+    setRtdbLifecycle(controller.getState());
+    const unsub = controller.subscribe(setRtdbLifecycle);
+    return () => {
+      unsub();
+      controller.forceOfflineNow();
+      controller.dispose();
+    };
+  }, []);
+
+  // Sync current app context into the RTDB lifecycle controller (0 connections when offline/local/signed out)
+  useEffect(() => {
+    const controller = rtdbControllerRef.current;
+    if (!controller) return;
+    controller.updateContext({
+      isSignedIn: Boolean(signedInUid),
+      activeTab,
+      newGameSubTab,
+      hasOnlineMatch: Boolean(onlineMatchId || onlineMatch),
+      hasActiveOnlineMatch: Boolean(
+        onlineMatchId && (!onlineMatch || onlineMatch.status !== 'finished')
+      ),
+      isSearchingQueue: isSearchingOnline,
+      hasActiveRoom: Boolean(hostedRoom),
+      hasPendingRoomCode: Boolean(pendingRoomCode),
+    });
+  }, [
+    signedInUid,
+    activeTab,
+    newGameSubTab,
+    onlineMatchId,
+    onlineMatch,
+    isSearchingOnline,
+    hostedRoom,
+    pendingRoomCode,
+  ]);
+
+  // Monitor `.info/connected` while RTDB is requested online for graceful 100-slot capacity detection
+  useEffect(() => {
+    const controller = rtdbControllerRef.current;
+    if (!controller || !rtdbLifecycle.rtdbRequestedOnline) return;
+    const connectedRef = ref(rtdb, '.info/connected');
+    const unsub = onValue(
+      connectedRef,
+      (snap) => {
+        controller.handleConnectionChange(snap.val() === true);
+      },
+      () => {
+        controller.handleConnectionChange(false);
+      }
+    );
+    return () => {
+      unsub();
+    };
+  }, [rtdbLifecycle.rtdbRequestedOnline]);
+
+  // Auto-release idle background/inactive tabs while in Online Play (without dropping active games/queues/rooms)
+  useEffect(() => {
+    const controller = rtdbControllerRef.current;
+    if (!controller || !rtdbLifecycle.inOnlineContext) return;
+
+    const onVisibilityChange = () => {
+      controller.handleVisibilityChange(
+        document.visibilityState === 'hidden' ? 'hidden' : 'visible'
+      );
+    };
+    const onUserActivity = () => {
+      controller.handleUserActivity();
+    };
+    const onBrowserOnline = () => {
+      controller.handleBrowserOnlineChange(true);
+    };
+    const onBrowserOffline = () => {
+      controller.handleBrowserOnlineChange(false);
+    };
+
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('pointerdown', onUserActivity, { passive: true });
+    window.addEventListener('keydown', onUserActivity, { passive: true });
+    window.addEventListener('online', onBrowserOnline);
+    window.addEventListener('offline', onBrowserOffline);
+
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('pointerdown', onUserActivity);
+      window.removeEventListener('keydown', onUserActivity);
+      window.removeEventListener('online', onBrowserOnline);
+      window.removeEventListener('offline', onBrowserOffline);
+    };
+  }, [rtdbLifecycle.inOnlineContext]);
+
+  const rtdbSessionActive = Boolean(
+    signedInUid && rtdbLifecycle.rtdbRequestedOnline && !rtdbLifecycle.idleReleased
+  );
+
+  const isInBotMatch = Boolean(
+    !hasActiveOnlineSession &&
+      !isEditorActive &&
+      !activeMatchConfig.vsHuman &&
+      !(activeTab === 'new_game' && newGameSubTab === 'online') &&
+      gameState.status === 'playing' &&
+      (botMatchActive ||
+        history.length > 0 ||
+        (activeTab === 'history' && historySubTab === 'live'))
+  );
+
+  const myActivityStatus = useMemo(
+    () =>
+      deriveLocalPlayerActivityStatus({
+        hasActiveOnlineMatch: Boolean(
+          onlineMatchId && (!onlineMatch || onlineMatch.status !== 'finished')
+        ),
+        isCustomOnlineMatch: Boolean(onlineMatch?.isCustomMatch),
+        hasActiveRoom: Boolean(hostedRoom),
+        isInBotMatch,
+        isRtdbOnlineSession: rtdbSessionActive,
+      }),
+    [onlineMatchId, onlineMatch, hostedRoom, isInBotMatch, rtdbSessionActive]
+  );
+  const myActivityStatusRef = useRef<PlayerActivityStatus>(myActivityStatus);
+  myActivityStatusRef.current = myActivityStatus;
+
+  const rtdbConnectedRef = useRef<boolean>(rtdbLifecycle.connected);
+  rtdbConnectedRef.current = rtdbLifecycle.connected;
+
+  const ensureRtdbReadyForAction = useCallback(async () => {
+    rtdbControllerRef.current?.ensureOnlineNow();
+    if (rtdbConnectedRef.current) return;
+    await waitForRtdbConnected((cb) => {
+      const connectedRef = ref(rtdb, '.info/connected');
+      return onValue(connectedRef, (snap) => cb(snap.val() === true));
+    }, 3500);
+  }, []);
+
+  // Broadcast live presence & subscribe to global online count + player statuses while signed in & not idle.
+  // Note: displayName updates are pushed in-place below instead of restarting the heartbeat, preventing remove/set races.
+  useEffect(() => {
+    if (!signedInUid || !rtdbSessionActive) {
+      setGlobalOnlineCount(null);
       setOnlineUids(new Set());
+      setRtdbStatusByUid(new Map());
+      setLivePresencePlayers([]);
       return;
     }
-    const stopHeartbeat = startPresenceHeartbeat(signedInUid, onlineProfile?.displayName);
+    const stopHeartbeat = startPresenceHeartbeat(
+      signedInUid,
+      onlineProfileRef.current?.displayName,
+      myActivityStatusRef.current
+    );
     const unsubPresence = subscribeGlobalOnlinePresence(
       signedInUid,
-      ({ count, onlineUids: nextSet }) => {
+      ({ count, onlineUids: nextSet, statusByUid, onlinePlayers }) => {
         setGlobalOnlineCount(count);
         setOnlineUids(nextSet);
+        setRtdbStatusByUid(statusByUid);
+        setLivePresencePlayers(onlinePlayers);
       },
       () => {
         // Ignore transient offline/permission warnings
@@ -674,7 +894,13 @@ export default function App() {
       unsubPresence();
       stopHeartbeat();
     };
-  }, [signedInUid, onlineProfile?.displayName]);
+  }, [signedInUid, rtdbSessionActive]);
+
+  // Update live RTDB status & displayName in-place when transitioning between online / in_match / in_custom_match / in_bot_match
+  useEffect(() => {
+    if (!signedInUid || !rtdbSessionActive) return;
+    updateLivePresenceStatus(signedInUid, myActivityStatus, onlineProfile?.displayName);
+  }, [signedInUid, rtdbSessionActive, myActivityStatus, onlineProfile?.displayName]);
 
   // Publish public player directory profile & sync aggregate stats when signed in
   useEffect(() => {
@@ -693,7 +919,7 @@ export default function App() {
     });
   }, [onlineProfile, playerAvatar, pastMatches]);
 
-  // Keep Friends & Friend Requests synced whenever signed in (auto-adds mutual accepted outgoing requests)
+  // Keep Firestore Friends & Friend Requests synced whenever signed in
   useEffect(() => {
     if (!onlineProfile) {
       setFriends([]);
@@ -724,6 +950,42 @@ export default function App() {
       unsubRequests();
     };
   }, [onlineProfile]);
+
+  // Always-on lightweight Firestore incoming Match Invites listener (0 RTDB connections — works on Home Screen & Bot Play!)
+  useEffect(() => {
+    if (!onlineProfile) {
+      setFirestoreMatchInvites([]);
+      seenInviteCodesRef.current.clear();
+      invitesInitializedRef.current = false;
+      return;
+    }
+    const unsubFsInvites = subscribeIncomingMatchInvitesFirestore(
+      onlineProfile.uid,
+      onlineProfile.normalizedName,
+      setFirestoreMatchInvites,
+      () => {}
+    );
+    return () => {
+      unsubFsInvites();
+    };
+  }, [onlineProfile]);
+
+  // Keep RTDB incoming Match Invites synced during active online sessions (detached when offline/local)
+  useEffect(() => {
+    if (!onlineProfile || !rtdbSessionActive) {
+      setRtdbMatchInvites([]);
+      return;
+    }
+    const unsubMatchInvites = subscribeIncomingMatchInvites(
+      onlineProfile.uid,
+      onlineProfile.normalizedName,
+      setRtdbMatchInvites,
+      () => {}
+    );
+    return () => {
+      unsubMatchInvites();
+    };
+  }, [onlineProfile, rtdbSessionActive]);
 
   // Subscribe to All Players directory when viewing Players tab
   useEffect(() => {
@@ -793,10 +1055,11 @@ export default function App() {
     history,
   ]);
 
-  // Subscribe to live waiting player counts across all 4 online modes
+  // Subscribe to live waiting player counts across all 4 online modes (only when RTDB session is active)
   useEffect(() => {
     if (
       !onlineProfile ||
+      !rtdbSessionActive ||
       (!(activeTab === 'new_game' && newGameSubTab === 'online') && !isSearchingOnline)
     ) {
       return;
@@ -807,7 +1070,7 @@ export default function App() {
         // Ignore transient permission/offline listener warnings
       }
     );
-  }, [onlineProfile, activeTab, newGameSubTab, isSearchingOnline]);
+  }, [onlineProfile, rtdbSessionActive, activeTab, newGameSubTab, isSearchingOnline]);
 
   // Subscribe to Coach Web Speech voices & speaking status; stop cleanly on unmount
   useEffect(() => {
@@ -902,6 +1165,12 @@ export default function App() {
           v.kind === 'table_flip' ||
           v.kind === 'za_warudo' ||
           v.kind === 'road_roller' ||
+          v.kind === 'star_finger' ||
+          v.kind === 'time_erase' ||
+          v.kind === 'crimson_chop' ||
+          v.kind === 'levy_awakening' ||
+          v.kind === 'laser_eye' ||
+          v.kind === 'annihilation' ||
           v.kind === 'return_to_zero' ||
           v.kind === 'shield_bash' ||
           v.kind === 'warp_strike' ||
@@ -1060,6 +1329,29 @@ export default function App() {
       setBannerNotice((cur) => (cur === msg ? null : cur));
     }, 2600);
   }, []);
+
+  // Alert player with a subtle notification sound when a brand-new incoming match invite arrives
+  useEffect(() => {
+    if (!onlineProfile) return;
+    if (!invitesInitializedRef.current) {
+      for (const inv of incomingMatchInvites) {
+        seenInviteCodesRef.current.add(inv.roomCode);
+      }
+      invitesInitializedRef.current = true;
+      return;
+    }
+    let newestInvite: PrivateRoomDoc | null = null;
+    for (const inv of incomingMatchInvites) {
+      if (!seenInviteCodesRef.current.has(inv.roomCode)) {
+        seenInviteCodesRef.current.add(inv.roomCode);
+        if (!newestInvite) newestInvite = inv;
+      }
+    }
+    if (newestInvite) {
+      soundEngine.playChatMessage(true);
+      flashNotice(`${newestInvite.hostDisplayName} invited you to a match (#${newestInvite.roomCode})!`);
+    }
+  }, [incomingMatchInvites, onlineProfile, flashNotice]);
 
   // Evaluate live position whenever gameState (or Private Room custom board) changes
   const evalTargetState = isPrivateRoomStaging && roomCustomState ? roomCustomState : gameState;
@@ -1235,14 +1527,15 @@ export default function App() {
           })
         : null;
 
-      // Keep captured pieces mounted until impact (delayed for Hollow Purple, Malevolent Shrine, Serious Punch & Road Roller;
-      // Cleave renders its own 3-way sliced enemy piece directly inside CleaveVfx)
-      if (result.capturedPieces.length > 0 && move.skillId !== 'cleave') {
+      // Keep captured pieces mounted until impact (delayed for Hollow Purple, Malevolent Shrine, Serious Punch, Road Roller & Annihilation;
+      // Cleave and Levy Awakening render their own victim piece disintegration VFX directly)
+      if (result.capturedPieces.length > 0 && move.skillId !== 'cleave' && !result.levyAwakening) {
         const now = Date.now();
         const isHollowPurple = move.skillId === 'hollow_purple';
         const isMalevolentShrine = move.skillId === 'malevolent_shrine';
         const isSeriousPunch = move.skillId === 'serious_punch';
         const isRoadRoller = move.skillId === 'road_roller';
+        const isAnnihilation = move.skillId === 'annihilation';
         const shrineSlashedIdSet = new Set(result.shrineSlashedPieceIds ?? []);
         const hasTurnShrineSlashes = !isMalevolentShrine && shrineSlashedIdSet.size > 0;
         const dying: DyingPiece[] = result.capturedPieces.map((p) => ({
@@ -1253,6 +1546,7 @@ export default function App() {
           delayedTurnSlash: !isMalevolentShrine && shrineSlashedIdSet.has(p.id),
           delayedPunch: isSeriousPunch,
           delayedRoadRoller: isRoadRoller,
+          delayedAnnihilation: isAnnihilation,
         }));
         setDyingPieces((prev) => [...prev, ...dying]);
         setTimeout(
@@ -1267,6 +1561,8 @@ export default function App() {
             ? 4150
             : isRoadRoller
             ? 3550
+            : isAnnihilation
+            ? 1750
             : hasTurnShrineSlashes
             ? 820
             : 250
@@ -1285,6 +1581,11 @@ export default function App() {
           serious_table_flip: 'table_flip',
           za_warudo: 'za_warudo',
           road_roller: 'road_roller',
+          star_finger: 'star_finger',
+          time_erase: 'time_erase',
+          crimson_chop: 'crimson_chop',
+          laser_eye: 'laser_eye',
+          annihilation: 'annihilation',
           return_to_zero: 'return_to_zero',
           shield_bash: 'shield_bash',
           warp_strike: 'warp_strike',
@@ -1315,7 +1616,12 @@ export default function App() {
           const isSeriousPunch = move.skillId === 'serious_punch';
           const isTableFlip = move.skillId === 'serious_table_flip';
           const isRoadRoller = move.skillId === 'road_roller';
+          const isStarFinger = move.skillId === 'star_finger';
           const isCleave = move.skillId === 'cleave';
+          const isTimeErase = move.skillId === 'time_erase';
+          const isCrimsonChop = move.skillId === 'crimson_chop';
+          const isLaserEye = move.skillId === 'laser_eye';
+          const isAnnihilation = move.skillId === 'annihilation';
           const vfxDurationMs =
             move.skillId === 'hollow_purple'
               ? 3600
@@ -1329,11 +1635,37 @@ export default function App() {
               ? 5100
               : isRoadRoller
               ? 5040
+              : isStarFinger
+              ? 1350
               : isCleave
               ? 2500
+              : isTimeErase
+              ? 2300
+              : isCrimsonChop
+              ? 1250
+              : isLaserEye
+              ? 950
+              : isAnnihilation
+              ? 2650
               : 760;
           if (move.skillId === 'hollow_purple') {
             aiDelayUntilRef.current = performance.now() + 3550;
+          } else if (isStarFinger) {
+            aiDelayUntilRef.current = performance.now() + 1300;
+            triggerScreenShake();
+          } else if (isTimeErase) {
+            aiDelayUntilRef.current = performance.now() + 2250;
+            triggerScreenShake();
+          } else if (isCrimsonChop) {
+            aiDelayUntilRef.current = performance.now() + 1200;
+            triggerScreenShake();
+          } else if (isLaserEye) {
+            aiDelayUntilRef.current = performance.now() + 900;
+            triggerScreenShake();
+          } else if (isAnnihilation) {
+            aiDelayUntilRef.current = performance.now() + 2800;
+            window.setTimeout(() => triggerScreenShake(), 420);
+            window.setTimeout(() => triggerScreenShake(), 1480);
           } else if (isUnlimitedVoid) {
             aiDelayUntilRef.current = performance.now() + 8080;
             if (unlimitedVoidTimerRef.current !== null) {
@@ -1450,6 +1782,29 @@ export default function App() {
             vfxDurationMs
           );
         }
+      } else if (result.levyAwakening) {
+        // Phase 1 -> Phase 2 Levy Gotham capture-rejection trap & counter-laser cutscene
+        const awk = result.levyAwakening;
+        soundEngine.playLevyAwakening();
+        aiDelayUntilRef.current = performance.now() + 2150;
+        window.setTimeout(() => triggerScreenShake(), 520);
+        spawnVfx(
+          {
+            kind: 'levy_awakening',
+            originRow: awk.levyRow,
+            originCol: awk.levyCol,
+            targetRow: awk.fromRow,
+            targetCol: awk.fromCol,
+            targetPiece: awk.attackerPiece,
+          },
+          2100
+        );
+        if (result.state.status !== 'playing') {
+          window.setTimeout(
+            () => soundEngine.playGameEnd(result.state.winner === activeMatchConfig.playerColor),
+            2100
+          );
+        }
       } else {
         // Play arrival sound synchronized cleanly with piece movement (instant for DIO Time Skip)
         const playArrivalAudio = () => {
@@ -1478,6 +1833,12 @@ export default function App() {
                 break;
               case 'dio_timeskip':
                 soundEngine.playDioTimeSkip();
+                break;
+              case 'king_crimson_move':
+                soundEngine.playKingCrimsonMove();
+                break;
+              case 'king_crimson_capture':
+                soundEngine.playKingCrimsonCapture();
                 break;
             }
             if (result.state.status !== 'playing') {
@@ -1607,20 +1968,18 @@ export default function App() {
       // Sync local player's action to Firestore when inside a live online match
       const activeOnline = onlineMatchRef.current;
       const activeProfile = onlineProfileRef.current;
-      if (activeOnline && activeProfile && !options?.skipOnlineSync && !fromAI) {
-        const myColor: Color | null =
-          activeOnline.whiteUid === activeProfile.uid
-            ? 'w'
-            : activeOnline.blackUid === activeProfile.uid
-            ? 'b'
-            : null;
+      const liveUid = auth.currentUser?.uid ?? activeProfile?.uid ?? null;
+      if (activeOnline && liveUid && !options?.skipOnlineSync && !fromAI) {
+        const myColor: Color | null = deriveOnlineMatchColor(activeOnline, liveUid);
         if (myColor && activeOnline.status === 'playing' && activeOnline.activeTurn === myColor) {
           const actionType: OnlineActionType = move.isPassTurn
             ? 'pass'
             : move.skillId
             ? 'skill'
             : 'move';
-          const cutsceneMs = getActionCutsceneMs(actionType, move);
+          const cutsceneMs = getActionCutsceneMs(actionType, move, {
+            levyAwakening: Boolean(result.levyAwakening),
+          });
           const expectedVersion = activeOnline.stateVersion;
           lastSyncedVersionRef.current = Math.max(
             lastSyncedVersionRef.current,
@@ -1628,7 +1987,7 @@ export default function App() {
           );
           commitOnlineActionTransaction({
             matchId: activeOnline.id,
-            actorUid: activeProfile.uid,
+            actorUid: liveUid,
             actorColor: myColor,
             expectedVersion,
             actionType,
@@ -1657,6 +2016,8 @@ export default function App() {
             ? 3650
             : move.skillId === 'serious_punch' || move.skillId === 'road_roller'
             ? 5050
+            : move.skillId === 'annihilation'
+            ? 2700
             : 420
         );
       }
@@ -1674,15 +2035,74 @@ export default function App() {
 
   commitMoveRef.current = commitMove;
 
-  // Enter an online match by matchId
-  const enterOnlineMatch = useCallback(
-    (matchId: string) => {
+  const resetBoardForOnlineLobby = useCallback(
+    (modeOverride?: OnlineModeId, tcOverride?: OnlineTimeControl) => {
+      const targetMode = modeOverride ?? onlineMode;
+      const targetTc = normalizeOnlineTimeControl(
+        targetMode,
+        tcOverride ?? onlineTimeControl
+      );
       aiTurnTokenRef.current += 1;
       cancelPendingZaWarudo();
       coachVoice.stop();
+      setAiThinking(false);
+      setGameState(createOnlineModeState(targetMode, generateMatchSeed()));
+      setHistory([]);
+      setViewPly(null);
+      setSelectedPieceId(null);
+      setActiveSkill(null);
+      setPendingPromotion(null);
+      setDyingPieces([]);
+      setRejectedCapturePopup(null);
+      setKnockbackImpactSquare(null);
+      setGameOverModalOpen(false);
+      setReviewOpen(false);
+      setCoachReviewActive(false);
+      setPreviewBestState(null);
+      setRetryBoardState(null);
+      setRetryState({ status: 'idle' });
+      setReviewReport(null);
+      setFlipped(false);
+      setWhiteTime(targetTc > 0 ? targetTc : null);
+      setBlackTime(targetTc > 0 ? targetTc : null);
+      matchSessionIdRef.current = `match_${Date.now()}`;
+    },
+    [onlineMode, onlineTimeControl, cancelPendingZaWarudo]
+  );
+
+  // Enter an online match by matchId (immediately refreshing board & clearing any prior match/room)
+  const enterOnlineMatch = useCallback(
+    (matchId: string) => {
+      leftOnlineMatchIdsRef.current.delete(matchId);
+      aiTurnTokenRef.current += 1;
+      cancelPendingZaWarudo();
+      coachVoice.stop();
+      setAiThinking(false);
       setIsSearchingOnline(false);
+
+      const stagedRoomDoc = hostedRoomRef.current?.doc;
+      if (stagedRoomDoc?.customPieces && stagedRoomDoc.customPieces.length > 0) {
+        setGameState(
+          buildCustomOnlineState(
+            stagedRoomDoc.customPieces,
+            stagedRoomDoc.customTurn ?? 'w'
+          )
+        );
+      } else {
+        setGameState(createOnlineModeState(onlineMode, generateMatchSeed()));
+      }
+
+      const effectiveTc = normalizeOnlineTimeControl(onlineMode, onlineTimeControl);
+      setWhiteTime(effectiveTc > 0 ? effectiveTc : null);
+      setBlackTime(effectiveTc > 0 ? effectiveTc : null);
+
+      hostedRoomRef.current = null;
       setHostedRoom(null);
       setHostColorChoice('random');
+      onlineMatchRef.current = null;
+      setOnlineMatch(null);
+      setOnlineClockPaused(false);
+      setMatchChatMessages([]);
       setOnlineLobbyError(null);
       setGameOverModalOpen(false);
       setReviewOpen(false);
@@ -1691,6 +2111,10 @@ export default function App() {
       setRetryBoardState(null);
       setRetryState({ status: 'idle' });
       setReviewReport(null);
+      setHistory([]);
+      setDyingPieces([]);
+      setRejectedCapturePopup(null);
+      setKnockbackImpactSquare(null);
       setSelectedPieceId(null);
       setActiveSkill(null);
       setPendingPromotion(null);
@@ -1699,12 +2123,13 @@ export default function App() {
       autoOrientedMatchKeyRef.current = null;
       timeoutClaimedForMatchRef.current = null;
       activeOnlineMatchIdRef.current = matchId;
+      pendingJoinSfxMatchIdRef.current = matchId;
       sessionStorage.setItem(ONLINE_MATCH_STORAGE_KEY, matchId);
       setOnlineMatchId(matchId);
       setActiveTab('new_game');
       setNewGameSubTab('online');
     },
-    [cancelPendingZaWarudo]
+    [cancelPendingZaWarudo, onlineMode, onlineTimeControl]
   );
 
   // Live Firestore subscription for the active online match
@@ -1721,44 +2146,74 @@ export default function App() {
       onlineMatchId,
       (docData) => {
         if (!docData) {
+          pendingJoinSfxMatchIdRef.current = null;
           sessionStorage.removeItem(ONLINE_MATCH_STORAGE_KEY);
           setOnlineMatch(null);
           setOnlineMatchId(null);
           return;
         }
 
-        const profile = onlineProfileRef.current;
-        const myColor: Color | null = profile
-          ? docData.whiteUid === profile.uid
-            ? 'w'
-            : docData.blackUid === profile.uid
-            ? 'b'
-            : null
-          : null;
+        const liveUid = auth.currentUser?.uid ?? onlineProfileRef.current?.uid ?? null;
+        const myColor: Color | null = deriveOnlineMatchColor(docData, liveUid);
 
         const prevDoc = onlineMatchRef.current;
+        onlineMatchRef.current = docData;
         setOnlineMatch(docData);
 
         // First hydration for this match -> auto-flip for Black & load initial snapshot
-        if (!initializedForThisMatch) {
+        if (!initializedForThisMatch || prevDoc?.id !== docData.id) {
           initializedForThisMatch = true;
           lastSyncedVersionRef.current = docData.stateVersion;
+          cancelPendingZaWarudo();
+          coachVoice.stop();
           setGameState(cloneState(docData.stateSnapshot));
           setHistory([]);
+          setDyingPieces([]);
+          setRejectedCapturePopup(null);
+          setKnockbackImpactSquare(null);
+          setSelectedPieceId(null);
+          setActiveSkill(null);
+          setPendingPromotion(null);
           setViewPly(null);
+          setReviewOpen(false);
+          setCoachReviewActive(false);
+          setPreviewBestState(null);
+          setRetryBoardState(null);
+          setRetryState({ status: 'idle' });
+          setReviewReport(null);
+          if (docData.timeControlSeconds > 0) {
+            setWhiteTime(Math.ceil(docData.clocks.whiteMs / 1000));
+            setBlackTime(Math.ceil(docData.clocks.blackMs / 1000));
+          } else {
+            setWhiteTime(null);
+            setBlackTime(null);
+          }
           if (myColor) {
-            autoOrientedMatchKeyRef.current = `${docData.id}:${myColor}`;
-            setFlipped(shouldFlipBoardForPlayer(myColor));
+            const isSelfMatch = docData.whiteUid === docData.blackUid;
+            autoOrientedMatchKeyRef.current = isSelfMatch
+              ? `${docData.id}:self`
+              : `${docData.id}:${myColor}`;
+            setFlipped(isSelfMatch ? false : shouldFlipBoardForPlayer(myColor));
           }
           if (docData.status === 'finished') {
+            if (pendingJoinSfxMatchIdRef.current === docData.id) {
+              pendingJoinSfxMatchIdRef.current = null;
+            }
             setGameOverModalOpen(true);
-          } else if (
-            docData.mode === 'anime_chaos' ||
-            docData.stateSnapshot.pieces.some((p) => p.tier === 'anime')
-          ) {
-            flashNotice(
-              'Online Rule: Move each anime piece at least 1x before activating its abilities.'
-            );
+          } else {
+            if (pendingJoinSfxMatchIdRef.current === docData.id) {
+              pendingJoinSfxMatchIdRef.current = null;
+              soundEngine.playMatchJoined();
+            }
+            setGameOverModalOpen(false);
+            if (
+              docData.mode === 'anime_chaos' ||
+              docData.stateSnapshot.pieces.some((p) => p.tier === 'anime')
+            ) {
+              flashNotice(
+                'Online Rule: Move each anime piece at least 1x before activating its abilities.'
+              );
+            }
           }
           return;
         }
@@ -1775,7 +2230,7 @@ export default function App() {
           lastSyncedVersionRef.current = docData.stateVersion;
           const action = docData.lastAction;
 
-          if (action && (!profile || action.actorUid !== profile.uid)) {
+          if (action) {
             if (action.type === 'rewind') {
               const rewindSteps =
                 typeof action.payload?.rewindSteps === 'number'
@@ -1839,7 +2294,7 @@ export default function App() {
     );
 
     return () => unsub();
-  }, [onlineMatchId, enterOnlineMatch, spawnVfx, flashNotice]);
+  }, [onlineMatchId, enterOnlineMatch, spawnVfx, flashNotice, cancelPendingZaWarudo]);
 
   // Listen to own Quick Match queue ticket for match pairing
   useEffect(() => {
@@ -1847,6 +2302,9 @@ export default function App() {
     return subscribeMyQueueTicket(
       onlineProfile.uid,
       (matchId) => {
+        if (leftOnlineMatchIdsRef.current.has(matchId)) {
+          return;
+        }
         enterOnlineMatch(matchId);
       },
       (err) => {
@@ -1854,12 +2312,17 @@ export default function App() {
         setOnlineLobbyError(
           extractReadableErrorMessage(err, 'Quick Match queue listener failed.')
         );
-      }
+      },
+      leftOnlineMatchIdsRef.current
     );
   }, [isSearchingOnline, onlineProfile, enterOnlineMatch]);
 
   // Launch an AI fallback match using the chosen online mode when 25s search timer expires
   const launchOnlineAiFallback = useCallback(() => {
+    if (hostedRoomRef.current || activeOnlineMatchIdRef.current || onlineMatchRef.current) {
+      setIsSearchingOnline(false);
+      return;
+    }
     const profile = onlineProfileRef.current;
     if (profile) {
       leaveQuickMatchQueue(profile.uid).catch(() => {});
@@ -1880,18 +2343,19 @@ export default function App() {
         ? 'requiem_chaos'
         : 'anime_squad';
 
+    const effectiveTimeControl = normalizeOnlineTimeControl(onlineMode, onlineTimeControl);
     setSettings((prev) => ({
       ...prev,
       mode: mappedMode,
       vsHuman: false,
       playerColor: 'w',
-      timeControlSeconds: onlineTimeControl,
+      timeControlSeconds: effectiveTimeControl,
     }));
     setActiveMatchConfig({
       mode: mappedMode,
       vsHuman: false,
       playerColor: 'w',
-      timeControlSeconds: onlineTimeControl,
+      timeControlSeconds: effectiveTimeControl,
     });
     setGameState(fresh);
     setHistory([]);
@@ -1906,8 +2370,8 @@ export default function App() {
     setReviewReport(null);
     setFlipped(false);
     matchSessionIdRef.current = `match_${Date.now()}`;
-    setWhiteTime(onlineTimeControl > 0 ? onlineTimeControl : null);
-    setBlackTime(onlineTimeControl > 0 ? onlineTimeControl : null);
+    setWhiteTime(effectiveTimeControl > 0 ? effectiveTimeControl : null);
+    setBlackTime(effectiveTimeControl > 0 ? effectiveTimeControl : null);
     setActiveTab('history');
     setHistorySubTab('live');
     flashNotice(
@@ -1961,6 +2425,19 @@ export default function App() {
           setHostedRoom(null);
           return;
         }
+        const prevRoomDoc = hostedRoomRef.current?.doc;
+        if (
+          prevRoomDoc?.status === 'open' &&
+          roomDoc.status === 'ready' &&
+          profile &&
+          roomDoc.hostUid === profile.uid
+        ) {
+          setActiveTab('new_game');
+          setNewGameSubTab('online');
+          flashNotice(
+            `${roomDoc.guestDisplayName ?? 'Friend'} joined your party! Click Start Match to begin.`
+          );
+        }
         setHostedRoom((prev) => (prev ? { ...prev, doc: roomDoc } : null));
       },
       (err) => {
@@ -1973,29 +2450,71 @@ export default function App() {
 
   // Subscribe to live Online Match chat messages whenever in an online match
   useEffect(() => {
-    if (!onlineMatchId || !onlineProfile) {
+    const myUid = onlineProfile?.uid;
+    if (!onlineMatchId || !myUid) {
       setMatchChatMessages([]);
       return;
     }
+    let initialized = false;
+    const seenIds = new Set<string>();
     return subscribeMatchChat(
       onlineMatchId,
-      (msgs) => setMatchChatMessages(msgs),
+      (msgs) => {
+        if (!initialized) {
+          for (const msg of msgs) seenIds.add(msg.id);
+          initialized = true;
+        } else {
+          let hasIncoming = false;
+          let hasOwn = false;
+          for (const msg of msgs) {
+            if (!seenIds.has(msg.id)) {
+              seenIds.add(msg.id);
+              if (msg.senderUid !== myUid) hasIncoming = true;
+              else hasOwn = true;
+            }
+          }
+          if (hasIncoming) soundEngine.playChatMessage(true);
+          else if (hasOwn) soundEngine.playChatMessage(false);
+        }
+        setMatchChatMessages(msgs);
+      },
       () => {}
     );
-  }, [onlineMatchId, onlineProfile]);
+  }, [onlineMatchId, onlineProfile?.uid]);
 
   // Subscribe to live Custom/Private Room chat messages whenever hosting/waiting in a room
   useEffect(() => {
-    if (!hostedRoom?.roomCode || !onlineProfile) {
+    const myUid = onlineProfile?.uid;
+    if (!hostedRoom?.roomCode || !myUid) {
       setRoomChatMessages([]);
       return;
     }
+    let initialized = false;
+    const seenIds = new Set<string>();
     return subscribeRoomChat(
       hostedRoom.roomCode,
-      (msgs) => setRoomChatMessages(msgs),
+      (msgs) => {
+        if (!initialized) {
+          for (const msg of msgs) seenIds.add(msg.id);
+          initialized = true;
+        } else {
+          let hasIncoming = false;
+          let hasOwn = false;
+          for (const msg of msgs) {
+            if (!seenIds.has(msg.id)) {
+              seenIds.add(msg.id);
+              if (msg.senderUid !== myUid) hasIncoming = true;
+              else hasOwn = true;
+            }
+          }
+          if (hasIncoming) soundEngine.playChatMessage(true);
+          else if (hasOwn) soundEngine.playChatMessage(false);
+        }
+        setRoomChatMessages(msgs);
+      },
       () => {}
     );
-  }, [hostedRoom?.roomCode, onlineProfile]);
+  }, [hostedRoom?.roomCode, onlineProfile?.uid]);
 
   const handleSendMatchChat = useCallback(
     async (text: string) => {
@@ -2042,6 +2561,16 @@ export default function App() {
 
     setActiveTab('new_game');
     setNewGameSubTab('online');
+    if (activeOnlineMatchIdRef.current || onlineMatchRef.current) {
+      sessionStorage.removeItem(ONLINE_MATCH_STORAGE_KEY);
+      activeOnlineMatchIdRef.current = null;
+      onlineMatchRef.current = null;
+      setOnlineMatchId(null);
+      setOnlineMatch(null);
+      setOnlineClockPaused(false);
+    }
+    setIsSearchingOnline(false);
+    rtdbControllerRef.current?.ensureOnlineNow();
     joinPrivateRoom({
       roomCode: code,
       uid: onlineProfile.uid,
@@ -2052,6 +2581,13 @@ export default function App() {
         if (res.status === 'started' && res.matchId) {
           enterOnlineMatch(res.matchId);
         } else {
+          setGameOverModalOpen(false);
+          setHistory([]);
+          setViewPly(null);
+          setSelectedPieceId(null);
+          setActiveSkill(null);
+          setPendingPromotion(null);
+          setDyingPieces([]);
           setHostedRoom({
             roomCode: res.roomCode,
             inviteUrl: res.inviteUrl,
@@ -2077,11 +2613,13 @@ export default function App() {
     };
   }, []);
 
-  // Trigger AI opponent move with natural 180ms+ pacing beat (strictly blocked in online matches & during ability animations)
+  // Trigger AI opponent move with natural 180ms+ pacing beat (strictly blocked in online sessions, party rooms & during ability animations)
   useEffect(() => {
     const isAiTurn =
+      !hasActiveOnlineSession &&
       !isOnlineMatch &&
       !isPrivateRoomStaging &&
+      !(activeTab === 'new_game' && newGameSubTab === 'online') &&
       !activeMatchConfig.vsHuman &&
       !isEditorActive &&
       !coachReviewActive &&
@@ -2110,7 +2648,7 @@ export default function App() {
         if (waitMs > 0) {
           await new Promise((r) => setTimeout(r, waitMs));
         }
-        if (token !== aiTurnTokenRef.current) return;
+        if (token !== aiTurnTokenRef.current || hasActiveOnlineSession) return;
 
         setAiThinking(false);
         if (res.move) {
@@ -2126,8 +2664,11 @@ export default function App() {
 
     runAi();
   }, [
+    hasActiveOnlineSession,
     isOnlineMatch,
     isPrivateRoomStaging,
+    activeTab,
+    newGameSubTab,
     gameState,
     activeMatchConfig.vsHuman,
     activeMatchConfig.playerColor,
@@ -2291,8 +2832,8 @@ export default function App() {
       gameState.status === 'playing' &&
       !aiThinking &&
       !isAbilityAnimating &&
-      (isOnlineMatch
-        ? onlineMatch?.status === 'playing' && gameState.turn === myOnlineColor
+      (hasActiveOnlineSession
+        ? isOnlineMatch && onlineMatch?.status === 'playing' && gameState.turn === myOnlineColor
         : activeMatchConfig.vsHuman || gameState.turn === activeMatchConfig.playerColor));
 
   // Evaluate a player's Retry attempt during Coach Review without touching match history
@@ -2621,7 +3162,12 @@ export default function App() {
     (piece: Piece, skillId: SkillId) => {
       soundEngine.unlock();
       if (!canHumanInteract) return;
-      if (isOnlineMatch && piece.tier === 'anime' && !piece.hasMoved) {
+      if (
+        isOnlineMatch &&
+        piece.tier === 'anime' &&
+        !piece.hasMoved &&
+        !(piece.heroId === 'levy_gotham' && piece.awakened)
+      ) {
         flashNotice(
           'Online Rule: Move this anime piece at least once before activating its abilities.'
         );
@@ -2822,6 +3368,46 @@ export default function App() {
           );
           break;
         }
+        case 'crimson_chop': {
+          const target = getCrimsonChopTargets(gameState, piece).find(
+            (t) => t.row === row && t.col === col
+          );
+          if (!target) {
+            const clickedTarget = getPieceAt(gameState.pieces, row, col);
+            if (
+              clickedTarget &&
+              clickedTarget.color !== piece.color &&
+              clickedTarget.heroId === 'saitama' &&
+              chebyshevDist(piece.row, piece.col, row, col) <= 2
+            ) {
+              triggerBlockedCaptureKnockback({
+                attackerId: piece.id,
+                targetId: clickedTarget.id,
+                fromRow: piece.row,
+                fromCol: piece.col,
+                toRow: row,
+                toCol: col,
+                title: 'One Punch · Immovable Hero',
+                reason: 'This piece can only be taken using the King/Queen.',
+                heroId: 'saitama',
+              });
+            }
+            return;
+          }
+          commitMove(
+            {
+              pieceId: piece.id,
+              fromRow: piece.row,
+              fromCol: piece.col,
+              toRow: row,
+              toCol: col,
+              skillId,
+              targetPieceId: target.id,
+            },
+            false
+          );
+          break;
+        }
         case 'hollow_purple': {
           const drRaw = row - piece.row;
           const dcRaw = col - piece.col;
@@ -2900,23 +3486,92 @@ export default function App() {
           );
           break;
         }
+        case 'star_finger': {
+          const drRaw = row - piece.row;
+          const dcRaw = col - piece.col;
+          if (drRaw === 0 && dcRaw === 0) return;
+          const isValidDir = drRaw === 0 || dcRaw === 0 || Math.abs(drRaw) === Math.abs(dcRaw);
+          if (!isValidDir) return;
+          const dr = Math.sign(drRaw);
+          const dc = Math.sign(dcRaw);
+          const ray = getStarFingerRay(piece.row, piece.col, dr, dc);
+          if (ray.length === 0) return;
+          commitMove(
+            {
+              pieceId: piece.id,
+              fromRow: piece.row,
+              fromCol: piece.col,
+              toRow: ray[ray.length - 1].row,
+              toCol: ray[ray.length - 1].col,
+              skillId,
+              skillDirection: { dr, dc },
+            },
+            false
+          );
+          break;
+        }
+        case 'laser_eye': {
+          commitMove(
+            {
+              pieceId: piece.id,
+              fromRow: piece.row,
+              fromCol: piece.col,
+              toRow: row,
+              toCol: col,
+              skillId,
+            },
+            false
+          );
+          break;
+        }
       }
     },
     [activeSkill, canHumanInteract, commitMove, gameState, triggerBlockedCaptureKnockback]
   );
 
-  // Leave active online match cleanly
-  const leaveOnlineMatch = useCallback(() => {
-    sessionStorage.removeItem(ONLINE_MATCH_STORAGE_KEY);
-    activeOnlineMatchIdRef.current = null;
-    autoOrientedMatchKeyRef.current = null;
-    lastSyncedVersionRef.current = -1;
-    setOnlineMatchId(null);
-    setOnlineMatch(null);
-    setOnlineClockPaused(false);
-    setGameOverModalOpen(false);
-    setFlipped(shouldFlipBoardForPlayer(activeMatchConfig.playerColor));
-  }, [activeMatchConfig.playerColor]);
+  // Leave active online match cleanly and refresh the board to a clean lobby state
+  const leaveOnlineMatch = useCallback(
+    (options?: { skipBoardReset?: boolean }) => {
+      const leavingMatchId =
+        activeOnlineMatchIdRef.current ?? onlineMatchRef.current?.id ?? null;
+      if (leavingMatchId) {
+        leftOnlineMatchIdsRef.current.add(leavingMatchId);
+      }
+      sessionStorage.removeItem(ONLINE_MATCH_STORAGE_KEY);
+      activeOnlineMatchIdRef.current = null;
+      onlineMatchRef.current = null;
+      autoOrientedMatchKeyRef.current = null;
+      lastSyncedVersionRef.current = -1;
+      aiTurnTokenRef.current += 1;
+      cancelPendingZaWarudo();
+      coachVoice.stop();
+      setAiThinking(false);
+      setOnlineMatchId(null);
+      setOnlineMatch(null);
+      setOnlineClockPaused(false);
+      setMatchChatMessages([]);
+      setGameOverModalOpen(false);
+      setReviewOpen(false);
+      setCoachReviewActive(false);
+      setPreviewBestState(null);
+      setRetryBoardState(null);
+      setRetryState({ status: 'idle' });
+      setReviewReport(null);
+      setSelectedPieceId(null);
+      setActiveSkill(null);
+      setPendingPromotion(null);
+      setViewPly(null);
+      setDyingPieces([]);
+      setRejectedCapturePopup(null);
+      setKnockbackImpactSquare(null);
+      if (options?.skipBoardReset) {
+        setFlipped(shouldFlipBoardForPlayer(activeMatchConfig.playerColor));
+      } else {
+        resetBoardForOnlineLobby();
+      }
+    },
+    [activeMatchConfig.playerColor, cancelPendingZaWarudo, resetBoardForOnlineLobby]
+  );
 
   // Online Lobby Handlers
   const handleOpenOnlineTab = useCallback(() => {
@@ -2931,11 +3586,32 @@ export default function App() {
   const handleSelectOnlineMode = useCallback(
     (mode: OnlineModeId) => {
       setOnlineMode(mode);
+      const nextTc = normalizeOnlineTimeControl(mode, onlineTimeControl);
+      if (mode === 'anime_chaos') {
+        setOnlineTimeControl(300);
+      }
+      if (
+        !onlineMatchId &&
+        !onlineMatchRef.current &&
+        !hostedRoomRef.current &&
+        !isEditorActive &&
+        (history.length === 0 || gameState.status !== 'playing')
+      ) {
+        resetBoardForOnlineLobby(mode, nextTc);
+      }
       if (!onlineProfile) {
         setAccountModalOpen(true);
       }
     },
-    [onlineProfile]
+    [
+      onlineProfile,
+      onlineTimeControl,
+      onlineMatchId,
+      isEditorActive,
+      history.length,
+      gameState.status,
+      resetBoardForOnlineLobby,
+    ]
   );
 
   const handleStartQuickMatch = useCallback(async () => {
@@ -2944,13 +3620,26 @@ export default function App() {
       setAccountModalOpen(true);
       return;
     }
+    rtdbControllerRef.current?.ensureOnlineNow();
+    const effectiveTimeControl = normalizeOnlineTimeControl(onlineMode, onlineTimeControl);
+    if (onlineMatchId || onlineMatchRef.current) {
+      leaveOnlineMatch({ skipBoardReset: true });
+    }
+    if (hostedRoomRef.current) {
+      const prevCode = hostedRoomRef.current.roomCode;
+      hostedRoomRef.current = null;
+      setHostedRoom(null);
+      cancelPrivateRoom(prevCode).catch(() => {});
+    }
+    // Always refresh the board immediately when starting a new Quick Match search
+    resetBoardForOnlineLobby(onlineMode, effectiveTimeControl);
     try {
       const res = await joinQuickMatchQueue({
         uid: onlineProfile.uid,
         displayName: onlineProfile.displayName,
         avatarUrl: playerAvatar,
         mode: onlineMode,
-        timeControl: onlineTimeControl,
+        timeControl: effectiveTimeControl,
       });
       if (res.matched && res.matchId) {
         enterOnlineMatch(res.matchId);
@@ -2962,7 +3651,16 @@ export default function App() {
         extractReadableErrorMessage(err, 'Unable to join matchmaking queue.')
       );
     }
-  }, [onlineProfile, playerAvatar, onlineMode, onlineTimeControl, enterOnlineMatch]);
+  }, [
+    onlineProfile,
+    playerAvatar,
+    onlineMode,
+    onlineTimeControl,
+    onlineMatchId,
+    leaveOnlineMatch,
+    resetBoardForOnlineLobby,
+    enterOnlineMatch,
+  ]);
 
   const handleCancelQuickMatch = useCallback(async () => {
     setIsSearchingOnline(false);
@@ -2977,26 +3675,58 @@ export default function App() {
       setAccountModalOpen(true);
       return;
     }
+    rtdbControllerRef.current?.ensureOnlineNow();
+    if (isSearchingOnline) {
+      setIsSearchingOnline(false);
+      leaveQuickMatchQueue(onlineProfile.uid).catch(() => {});
+    }
+    if (onlineMatchId || onlineMatchRef.current) {
+      leaveOnlineMatch();
+    }
+    if (hostedRoomRef.current) {
+      const prevCode = hostedRoomRef.current.roomCode;
+      hostedRoomRef.current = null;
+      setHostedRoom(null);
+      cancelPrivateRoom(prevCode).catch(() => {});
+    }
+    const effectiveTimeControl = normalizeOnlineTimeControl(onlineMode, onlineTimeControl);
     try {
       const created = await createPrivateRoom({
         uid: onlineProfile.uid,
         displayName: onlineProfile.displayName,
         avatarUrl: playerAvatar,
         mode: onlineMode,
-        timeControl: onlineTimeControl,
+        timeControl: effectiveTimeControl,
       });
       setHostColorChoice('random');
-      setHostedRoom({
+      setGameOverModalOpen(false);
+      setHistory([]);
+      setViewPly(null);
+      setSelectedPieceId(null);
+      setActiveSkill(null);
+      setPendingPromotion(null);
+      setDyingPieces([]);
+      const nextHosted = {
         roomCode: created.roomCode,
         inviteUrl: created.inviteUrl,
-        doc: null,
-      });
+        doc: created.room,
+      };
+      hostedRoomRef.current = nextHosted;
+      setHostedRoom(nextHosted);
     } catch (err) {
       setOnlineLobbyError(
         extractReadableErrorMessage(err, 'Unable to create private room.')
       );
     }
-  }, [onlineProfile, playerAvatar, onlineMode, onlineTimeControl]);
+  }, [
+    onlineProfile,
+    playerAvatar,
+    onlineMode,
+    onlineTimeControl,
+    isSearchingOnline,
+    onlineMatchId,
+    leaveOnlineMatch,
+  ]);
 
   const handleRoomChangeTurn = useCallback(
     (turn: Color) => {
@@ -3029,32 +3759,35 @@ export default function App() {
   const handleCancelPrivateRoom = useCallback(async () => {
     if (!hostedRoom) return;
     const code = hostedRoom.roomCode;
+    hostedRoomRef.current = null;
     setHostedRoom(null);
     setHostColorChoice('random');
-    setFlipped(shouldFlipBoardForPlayer(activeMatchConfig.playerColor));
+    resetBoardForOnlineLobby();
     await cancelPrivateRoom(code);
-  }, [hostedRoom, activeMatchConfig.playerColor]);
+  }, [hostedRoom, resetBoardForOnlineLobby]);
 
   const handleLeavePrivateRoomGuest = useCallback(async () => {
     if (!hostedRoom) return;
     const code = hostedRoom.roomCode;
+    hostedRoomRef.current = null;
     setHostedRoom(null);
     setHostColorChoice('random');
-    setFlipped(shouldFlipBoardForPlayer(activeMatchConfig.playerColor));
+    resetBoardForOnlineLobby();
     await leavePrivateRoomGuest(code);
-  }, [hostedRoom, activeMatchConfig.playerColor]);
+  }, [hostedRoom, resetBoardForOnlineLobby]);
 
   const handleStartPrivateRoomMatch = useCallback(
     async (chosenColor: Color | 'random') => {
-      if (!hostedRoom || !onlineProfile) return;
+      const activeRoom = hostedRoomRef.current ?? hostedRoom;
+      if (!activeRoom || !onlineProfile) return;
       setOnlineLobbyError(null);
       try {
         const matchId = await startPrivateRoomMatch({
-          roomCode: hostedRoom.roomCode,
+          roomCode: activeRoom.roomCode,
           hostUid: onlineProfile.uid,
           hostColorChoice: chosenColor,
-          customPieces: hostedRoom.doc?.customPieces,
-          customTurn: hostedRoom.doc?.customTurn,
+          customPieces: activeRoom.doc?.customPieces,
+          customTurn: activeRoom.doc?.customTurn,
         });
         enterOnlineMatch(matchId);
       } catch (err) {
@@ -3069,27 +3802,63 @@ export default function App() {
   const handleJoinPrivateRoom = useCallback(
     async (roomCode: string) => {
       setOnlineLobbyError(null);
+      const cleanTargetCode = normalizeRoomCode(roomCode);
       if (!onlineProfile) {
-        setPendingRoomCode(normalizeRoomCode(roomCode));
+        setPendingRoomCode(cleanTargetCode);
         setAccountModalOpen(true);
         return;
       }
+      rtdbControllerRef.current?.ensureOnlineNow();
+      if (isSearchingOnline) {
+        setIsSearchingOnline(false);
+        leaveQuickMatchQueue(onlineProfile.uid).catch(() => {});
+      }
+      if (onlineMatchId || onlineMatchRef.current) {
+        leaveOnlineMatch();
+      }
+      const prevRoom = hostedRoomRef.current;
+      if (prevRoom && prevRoom.roomCode !== cleanTargetCode) {
+        hostedRoomRef.current = null;
+        setHostedRoom(null);
+        if (prevRoom.doc?.hostUid === onlineProfile.uid) {
+          cancelPrivateRoom(prevRoom.roomCode).catch(() => {});
+        } else {
+          leavePrivateRoomGuest(prevRoom.roomCode).catch(() => {});
+        }
+      }
       try {
+        await ensureRtdbReadyForAction();
         const res = await joinPrivateRoom({
-          roomCode,
+          roomCode: cleanTargetCode,
           uid: onlineProfile.uid,
           displayName: onlineProfile.displayName,
           avatarUrl: playerAvatar,
+        });
+        setDeclinedInviteCodes((prev) => {
+          const next = new Set(prev);
+          next.add(res.roomCode);
+          return next;
         });
         if (res.status === 'started' && res.matchId) {
           enterOnlineMatch(res.matchId);
         } else {
           setHostColorChoice('random');
-          setHostedRoom({
+          setGameOverModalOpen(false);
+          setHistory([]);
+          setViewPly(null);
+          setSelectedPieceId(null);
+          setActiveSkill(null);
+          setPendingPromotion(null);
+          setDyingPieces([]);
+          const nextHosted = {
             roomCode: res.roomCode,
             inviteUrl: res.inviteUrl,
             doc: res.room,
-          });
+          };
+          hostedRoomRef.current = nextHosted;
+          setHostedRoom(nextHosted);
+          setActiveTab('new_game');
+          setNewGameSubTab('online');
           flashNotice(
             `Joined ${res.room.hostDisplayName}'s room! Host can customize starting pieces.`
           );
@@ -3100,8 +3869,165 @@ export default function App() {
         );
       }
     },
-    [onlineProfile, playerAvatar, enterOnlineMatch, flashNotice]
+    [
+      onlineProfile,
+      playerAvatar,
+      isSearchingOnline,
+      onlineMatchId,
+      leaveOnlineMatch,
+      enterOnlineMatch,
+      ensureRtdbReadyForAction,
+      flashNotice,
+    ]
   );
+
+  const handleChallengePlayer = useCallback(
+    async (target: { uid: string; displayName: string }) => {
+      setOnlineLobbyError(null);
+      setActiveTab('new_game');
+      setNewGameSubTab('online');
+      if (!onlineProfile) {
+        setAccountModalOpen(true);
+        return;
+      }
+      await ensureRtdbReadyForAction();
+      if (isSearchingOnline) {
+        setIsSearchingOnline(false);
+        leaveQuickMatchQueue(onlineProfile.uid).catch(() => {});
+      }
+      if (onlineMatchId || onlineMatchRef.current) {
+        leaveOnlineMatch();
+      }
+      const curRoom = hostedRoomRef.current;
+      if (
+        curRoom &&
+        (!curRoom.doc ||
+          (curRoom.doc.hostUid === onlineProfile.uid &&
+            curRoom.doc.status === 'open' &&
+            !curRoom.doc.guestUid))
+      ) {
+        try {
+          await sendPrivateRoomInvite({
+            roomCode: curRoom.roomCode,
+            invitedUid: target.uid,
+            invitedDisplayName: target.displayName,
+          });
+          flashNotice(`Match invite sent to ${target.displayName}!`);
+        } catch (err) {
+          setOnlineLobbyError(
+            extractReadableErrorMessage(err, 'Unable to send match invite.')
+          );
+        }
+        return;
+      }
+
+      const effectiveTimeControl = normalizeOnlineTimeControl(onlineMode, onlineTimeControl);
+      try {
+        const created = await createPrivateRoom({
+          uid: onlineProfile.uid,
+          displayName: onlineProfile.displayName,
+          avatarUrl: playerAvatar,
+          mode: onlineMode,
+          timeControl: effectiveTimeControl,
+          invitedUid: target.uid,
+          invitedDisplayName: target.displayName,
+        });
+        setHostColorChoice('random');
+        setGameOverModalOpen(false);
+        setHistory([]);
+        setViewPly(null);
+        setSelectedPieceId(null);
+        setActiveSkill(null);
+        setPendingPromotion(null);
+        setDyingPieces([]);
+        const nextHosted = {
+          roomCode: created.roomCode,
+          inviteUrl: created.inviteUrl,
+          doc: created.room,
+        };
+        hostedRoomRef.current = nextHosted;
+        setHostedRoom(nextHosted);
+        flashNotice(`Match invite sent to ${target.displayName}!`);
+      } catch (err) {
+        setOnlineLobbyError(
+          extractReadableErrorMessage(err, 'Unable to send match invite.')
+        );
+      }
+    },
+    [
+      onlineProfile,
+      playerAvatar,
+      onlineMode,
+      onlineTimeControl,
+      isSearchingOnline,
+      onlineMatchId,
+      leaveOnlineMatch,
+      ensureRtdbReadyForAction,
+      flashNotice,
+    ]
+  );
+
+  const handleSendRoomInviteByUsername = useCallback(
+    async (rawUsername: string) => {
+      const curRoom = hostedRoomRef.current;
+      if (!curRoom) return;
+      setOnlineLobbyError(null);
+      try {
+        await ensureRtdbReadyForAction();
+        const res = await sendPrivateRoomInviteByUsername({
+          roomCode: curRoom.roomCode,
+          rawUsername,
+        });
+        flashNotice(`Match invite sent to ${res.invitedDisplayName}!`);
+      } catch (err) {
+        setOnlineLobbyError(
+          extractReadableErrorMessage(err, 'Unable to send match invite.')
+        );
+      }
+    },
+    [flashNotice, ensureRtdbReadyForAction]
+  );
+
+  const handleCreateAndInviteByUsername = useCallback(
+    async (rawUsername: string) => {
+      setOnlineLobbyError(null);
+      if (!onlineProfile) {
+        setAccountModalOpen(true);
+        return;
+      }
+      try {
+        await ensureRtdbReadyForAction();
+        const target = await lookupPlayerByUsername(rawUsername);
+        await handleChallengePlayer({
+          uid: target.uid,
+          displayName: target.displayName,
+        });
+      } catch (err) {
+        setOnlineLobbyError(
+          extractReadableErrorMessage(err, 'Unable to send match invite.')
+        );
+      }
+    },
+    [onlineProfile, handleChallengePlayer, ensureRtdbReadyForAction]
+  );
+
+  const handleAcceptMatchInvite = useCallback(
+    async (invite: PrivateRoomDoc) => {
+      handleOpenOnlineTab();
+      await ensureRtdbReadyForAction();
+      await handleJoinPrivateRoom(invite.roomCode);
+    },
+    [handleOpenOnlineTab, handleJoinPrivateRoom, ensureRtdbReadyForAction]
+  );
+
+  const handleDeclineMatchInvite = useCallback(async (roomCode: string) => {
+    setDeclinedInviteCodes((prev) => {
+      const next = new Set(prev);
+      next.add(roomCode);
+      return next;
+    });
+    await declinePrivateRoomInvite(roomCode);
+  }, []);
 
   const handleOfferDrawOnline = useCallback(() => {
     if (!onlineMatch || !myOnlineColor) return;
@@ -3151,10 +4077,25 @@ export default function App() {
   // Start a new offline match in any mode
   const startMode = useCallback(
     (mode: GameModeId, override?: Partial<MatchSettings>) => {
-      if (isOnlineMatch) {
-        leaveOnlineMatch();
+      if (onlineMatchId || onlineMatchRef.current) {
+        leaveOnlineMatch({ skipBoardReset: true });
+      }
+      if (hostedRoomRef.current) {
+        const prevRoom = hostedRoomRef.current;
+        hostedRoomRef.current = null;
+        setHostedRoom(null);
+        if (onlineProfile && prevRoom.doc?.hostUid === onlineProfile.uid) {
+          cancelPrivateRoom(prevRoom.roomCode).catch(() => {});
+        } else {
+          leavePrivateRoomGuest(prevRoom.roomCode).catch(() => {});
+        }
+      }
+      if (isSearchingOnline && onlineProfile) {
+        setIsSearchingOnline(false);
+        leaveQuickMatchQueue(onlineProfile.uid).catch(() => {});
       }
       const merged: MatchSettings = { ...settings, ...override, mode };
+      setBotMatchActive(!merged.vsHuman);
       setSettings(merged);
       setActiveMatchConfig({
         mode,
@@ -3192,7 +4133,14 @@ export default function App() {
       setActiveTab('history');
       setHistorySubTab('live');
     },
-    [settings, cancelPendingZaWarudo, isOnlineMatch, leaveOnlineMatch]
+    [
+      settings,
+      cancelPendingZaWarudo,
+      onlineMatchId,
+      leaveOnlineMatch,
+      isSearchingOnline,
+      onlineProfile,
+    ]
   );
 
   const handleUpdateSettings = useCallback(
@@ -3257,8 +4205,44 @@ export default function App() {
       return;
     }
 
-    if (isOnlineMatch) {
-      leaveOnlineMatch();
+    // If the player is currently hosting a ready Party Room, launch the Party Match with their friend using this custom board!
+    const activePartyRoom = hostedRoomRef.current;
+    if (
+      activePartyRoom?.doc?.status === 'ready' &&
+      onlineProfile &&
+      activePartyRoom.doc.hostUid === onlineProfile.uid
+    ) {
+      const customSpecs = serializePiecesToSpecs(editorState.pieces);
+      startPrivateRoomMatch({
+        roomCode: activePartyRoom.roomCode,
+        hostUid: onlineProfile.uid,
+        hostColorChoice: settings.playerColor,
+        customPieces: customSpecs,
+        customTurn: editorTurn,
+      })
+        .then((matchId) => {
+          enterOnlineMatch(matchId);
+        })
+        .catch((err) => {
+          setOnlineLobbyError(
+            extractReadableErrorMessage(err, 'Unable to start private room match.')
+          );
+        });
+      return;
+    }
+
+    if (onlineMatchId || onlineMatchRef.current) {
+      leaveOnlineMatch({ skipBoardReset: true });
+    }
+    if (hostedRoomRef.current) {
+      const prevRoom = hostedRoomRef.current;
+      hostedRoomRef.current = null;
+      setHostedRoom(null);
+      if (onlineProfile && prevRoom.doc?.hostUid === onlineProfile.uid) {
+        cancelPrivateRoom(prevRoom.roomCode).catch(() => {});
+      } else {
+        leavePrivateRoomGuest(prevRoom.roomCode).catch(() => {});
+      }
     }
 
     aiTurnTokenRef.current += 1;
@@ -3283,6 +4267,8 @@ export default function App() {
     setViewPly(null);
     setSelectedPieceId(null);
     setActiveSkill(null);
+    setPendingPromotion(null);
+    setDyingPieces([]);
     setGameOverModalOpen(false);
     setReviewOpen(false);
     setCoachReviewActive(false);
@@ -3795,28 +4781,44 @@ export default function App() {
         time: c === 'w' ? whiteTime : blackTime,
       };
     }
-    if (isPrivateRoomStaging && hostedRoom?.doc) {
+    if (isPrivateRoomStaging && hostedRoom) {
       const roomDoc = hostedRoom.doc;
-      const isMeHost = onlineProfile?.uid === roomDoc.hostUid;
+      const isMeHost = !roomDoc || onlineProfile?.uid === roomDoc.hostUid;
       const isHostSide = isMeHost && hostColorChoice === 'b' ? c === 'b' : c === 'w';
-      const isMe = isHostSide ? isMeHost : !isMeHost && Boolean(roomDoc.guestUid);
+      const isMe = isHostSide ? isMeHost : !isMeHost && Boolean(roomDoc?.guestUid);
       const roomAvatar = isHostSide
-        ? (roomDoc.hostAvatarUrl ?? null)
-        : (roomDoc.guestAvatarUrl ?? null);
+        ? (roomDoc?.hostAvatarUrl ?? null)
+        : (roomDoc?.guestAvatarUrl ?? null);
       return {
         name: isHostSide
-          ? roomDoc.hostDisplayName
-          : roomDoc.guestDisplayName ?? 'Waiting for friend…',
+          ? roomDoc?.hostDisplayName ?? onlineProfile?.displayName ?? 'Room Owner'
+          : roomDoc?.guestDisplayName ?? 'Waiting for friend…',
         eloLabel: isHostSide
           ? 'Room Owner'
-          : roomDoc.guestUid
+          : roomDoc?.guestUid
           ? 'Joined Guest'
-          : `Room ${roomDoc.roomCode}`,
+          : `Room ${hostedRoom.roomCode}`,
         isAI: false,
         avatarUrl: isMe ? (playerAvatar ?? roomAvatar) : roomAvatar,
         captured: [],
         adv: c === 'w' ? Math.max(0, material.advantage) : Math.max(0, -material.advantage),
-        time: roomDoc.timeControl > 0 ? roomDoc.timeControl : null,
+        time: roomDoc && roomDoc.timeControl > 0 ? roomDoc.timeControl : null,
+      };
+    }
+    if (onlineMatchId || isSearchingOnline) {
+      const isLocalSlot = c === (flipped ? 'b' : 'w');
+      return {
+        name: isLocalSlot
+          ? onlineProfile?.displayName ?? 'You'
+          : isSearchingOnline
+          ? 'Searching opponent…'
+          : 'Connecting to party match…',
+        eloLabel: isLocalSlot ? 'You · Online' : 'Online Match',
+        isAI: false,
+        avatarUrl: isLocalSlot ? playerAvatar : null,
+        captured: c === 'w' ? capturedByWhite : capturedByBlack,
+        adv: c === 'w' ? Math.max(0, material.advantage) : Math.max(0, -material.advantage),
+        time: c === 'w' ? whiteTime : blackTime,
       };
     }
     const effectivePlayerColor = isEditorActive ? settings.playerColor : activeMatchConfig.playerColor;
@@ -3973,8 +4975,8 @@ export default function App() {
             </div>
           </button>
 
-          {/* Single Primary Play Trigger with Chess.com-style Hover Flyout + Donate me Button Below */}
-          <div className="flex items-center gap-1.5 lg:flex-col lg:items-stretch lg:gap-1.5">
+          {/* Single Primary Play Trigger with Chess.com-style Hover Flyout + Donate me Button + Match Invites Below */}
+          <div className="flex flex-col items-stretch gap-1.5">
             <div
               className="relative"
               onMouseEnter={() => setPlayMenuOpen(true)}
@@ -4128,6 +5130,102 @@ export default function App() {
               <Heart className="h-4 w-4 shrink-0 text-rose-400" />
               <span>Donate me</span>
             </button>
+
+            {/* Match Invites Box (Always visible directly under Donate me button) */}
+            <div
+              data-testid="incoming-match-invites"
+              className={`mt-0.5 flex flex-col gap-1.5 rounded-[6px] border p-2 text-[11px] transition-colors ${
+                incomingMatchInvites.length > 0
+                  ? 'border-[#81b64c]/70 bg-[#252320] shadow-md'
+                  : 'border-white/10 bg-[#211f1c]'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-1.5">
+                <span className="flex items-center gap-1.5 font-extrabold text-[#e7e5e2]">
+                  <Swords
+                    className={`h-3.5 w-3.5 shrink-0 ${
+                      incomingMatchInvites.length > 0 ? 'text-[#81b64c]' : 'text-[#8b8884]'
+                    }`}
+                  />
+                  <span>Match Invites</span>
+                </span>
+                <span
+                  className={`font-mono-tabular rounded px-1.5 py-0.5 text-[10px] font-extrabold ${
+                    incomingMatchInvites.length > 0
+                      ? 'bg-[#81b64c] text-white'
+                      : 'bg-[#2c2925] text-[#8b8884]'
+                  }`}
+                >
+                  {incomingMatchInvites.length}
+                </span>
+              </div>
+
+              {incomingMatchInvites.length === 0 ? (
+                <div className="text-[10px] leading-snug text-[#8b8884]">
+                  No pending invites
+                </div>
+              ) : (
+                <div className="flex flex-col gap-1.5 pt-0.5">
+                  {incomingMatchInvites.map((invite) => {
+                    const modeMeta = ONLINE_MODE_BY_ID[invite.mode] ?? ONLINE_MODE_BY_ID.normal;
+                    const effectiveTc = normalizeOnlineTimeControl(
+                      invite.mode,
+                      invite.timeControl
+                    );
+                    const tcLabel =
+                      ONLINE_TIME_CONTROLS.find((tc) => tc.seconds === effectiveTc)?.shortLabel ??
+                      '5m';
+                    return (
+                      <div
+                        key={invite.roomCode}
+                        data-testid={`match-invite-${invite.roomCode}`}
+                        className="rounded-[5px] border border-[#81b64c]/40 bg-[#1b1917] p-2 text-[11px]"
+                      >
+                        <div className="flex items-center justify-between gap-1">
+                          <div className="flex min-w-0 items-center gap-1 font-bold text-white">
+                            <span className="truncate">{invite.hostDisplayName}</span>
+                            {isAdminUsername(invite.hostDisplayName) && <AdminTagBadge />}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleDeclineMatchInvite(invite.roomCode)}
+                            title="Decline invite"
+                            aria-label="Decline match invite"
+                            className="rounded p-0.5 text-[#9e9b96] hover:bg-white/10 hover:text-white"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        </div>
+                        <div className="mt-0.5 flex items-center justify-between text-[10px] text-[#b8b5b0]">
+                          <span className={`font-bold ${modeMeta.accentClass}`}>
+                            {modeMeta.shortName} · {tcLabel}
+                          </span>
+                          <span className="font-mono-tabular text-[#8b8884]">
+                            #{invite.roomCode}
+                          </span>
+                        </div>
+                        <div className="mt-1.5 flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handleAcceptMatchInvite(invite)}
+                            className="btn-chess-green flex-1 rounded-[4px] py-1 text-[11px] font-extrabold text-white"
+                          >
+                            Accept
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeclineMatchInvite(invite.roomCode)}
+                            className="rounded-[4px] bg-[#35322e] px-2 py-1 text-[11px] font-bold text-[#c9c6c1] hover:bg-[#433f3a] hover:text-white"
+                          >
+                            Decline
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           </div>
         </div>
 
@@ -4326,8 +5424,20 @@ export default function App() {
                         onClick={async () => {
                           setProfileMenuOpen(false);
                           await handleCancelQuickMatch();
+                          if (hostedRoomRef.current) {
+                            const prevRoom = hostedRoomRef.current;
+                            hostedRoomRef.current = null;
+                            setHostedRoom(null);
+                            if (onlineProfile && prevRoom.doc?.hostUid === onlineProfile.uid) {
+                              await cancelPrivateRoom(prevRoom.roomCode).catch(() => {});
+                            } else {
+                              await leavePrivateRoomGuest(prevRoom.roomCode).catch(() => {});
+                            }
+                          }
                           await signOutOnlineAccount();
+                          setSignedInUid(null);
                           setOnlineProfile(null);
+                          rtdbControllerRef.current?.forceOfflineNow();
                           flashNotice('Signed out of Google account.');
                         }}
                         className="flex w-full items-center justify-center gap-2 rounded-[5px] border border-white/10 bg-[#2a2723] py-1.5 text-xs font-bold text-[#d6d3cd] transition-colors hover:bg-[#383531] hover:text-white disabled:opacity-45"
@@ -4358,6 +5468,30 @@ export default function App() {
       <main className="flex flex-1 flex-col items-center justify-center gap-3 p-3 sm:p-4 lg:flex-row lg:items-stretch lg:justify-center lg:gap-3 lg:overflow-hidden">
         {/* Left + Center: EvalBar & ChessBoard Column */}
         <div className="flex w-full max-w-[660px] flex-col justify-center lg:h-full lg:w-auto lg:max-w-none">
+          {/* Non-blocking 100-slot Spark RTDB capacity notice when on Players/other online views */}
+          {rtdbLifecycle.capacityFull &&
+            rtdbLifecycle.inOnlineContext &&
+            !(activeTab === 'new_game' && newGameSubTab === 'online') && (
+              <div
+                data-testid="rtdb-capacity-banner-global"
+                role="status"
+                className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-[5px] border border-amber-400/45 bg-amber-500/15 px-3 py-2 text-xs font-semibold text-amber-100"
+              >
+                <span>{RTDB_CAPACITY_FULL_MESSAGE}</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (coachReviewActive) handleExitCoachReview();
+                    setActiveTab('new_game');
+                    setNewGameSubTab('bot');
+                  }}
+                  className="shrink-0 rounded-[4px] border border-amber-300/35 bg-[#262421] px-2.5 py-1 text-[11px] font-bold text-amber-200 transition-colors hover:bg-[#34312d] hover:text-white"
+                >
+                  Play Stockfish 19 Offline
+                </button>
+              </div>
+            )}
+
           {/* Transient Notice Toast */}
           {bannerNotice && (
             <div className="mb-2 flex items-center justify-between rounded-[5px] border border-amber-400/35 bg-[#211f1c] px-3 py-1.5 text-xs font-semibold text-amber-200">
@@ -4555,9 +5689,23 @@ export default function App() {
                     data-testid="game-over-modal"
                     className="absolute inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
                   >
-                    <div className="w-full max-w-[320px] rounded-[8px] border border-white/15 bg-[#262421] p-5 text-center shadow-2xl">
-                      <div className="text-lg font-extrabold text-white">
-                        {gameState.winner === 'draw'
+                    <div
+                      className={`w-full max-w-[320px] rounded-[8px] border p-5 text-center shadow-2xl ${
+                        gameState.status === 'levy_annihilation'
+                          ? 'border-red-600/80 bg-[#120406] shadow-[0_0_48px_rgba(185,28,28,0.65)]'
+                          : 'border-white/15 bg-[#262421]'
+                      }`}
+                    >
+                      <div
+                        className={
+                          gameState.status === 'levy_annihilation'
+                            ? 'text-2xl font-black tracking-[0.14em] text-red-500 drop-shadow-[0_0_16px_rgba(239,68,68,0.85)]'
+                            : 'text-lg font-extrabold text-white'
+                        }
+                      >
+                        {gameState.status === 'levy_annihilation'
+                          ? 'LEVY WON!'
+                          : gameState.winner === 'draw'
                           ? 'Draw'
                           : onlineMatch
                           ? `${onlineMatch.players[gameState.winner as Color].displayName} Won!`
@@ -4568,6 +5716,9 @@ export default function App() {
                         className="mt-1 text-xs font-medium capitalize text-[#b8b5b0]"
                       >
                         {(() => {
+                          if (gameState.status === 'levy_annihilation') {
+                            return 'Annihilation · All other pieces erased';
+                          }
                           const totalMoves = getMatchMoveCount(history);
                           return `by ${gameState.status.replace('_', ' ')} · ${totalMoves} ${totalMoves === 1 ? 'move' : 'moves'}`;
                         })()}
@@ -4852,6 +6003,8 @@ export default function App() {
                   onChangeHostColorChoice={setHostColorChoice}
                   onStartPrivateRoomMatch={handleStartPrivateRoomMatch}
                   onJoinPrivateRoom={handleJoinPrivateRoom}
+                  onSendRoomInviteByUsername={handleSendRoomInviteByUsername}
+                  onCreateAndInviteByUsername={handleCreateAndInviteByUsername}
                   roomChatMessages={roomChatMessages}
                   onSendRoomChat={handleSendRoomChat}
                   activeMatch={onlineMatch}
@@ -4863,9 +6016,17 @@ export default function App() {
                   onDeclineDraw={handleDeclineOrCancelDrawOnline}
                   onResignOnline={handleResignOnline}
                   onRequestRematch={handleRequestRematchOnline}
-                  onLeaveOnlineMatch={leaveOnlineMatch}
+                  onLeaveOnlineMatch={() => leaveOnlineMatch()}
                   lobbyError={onlineLobbyError}
                   onClearLobbyError={() => setOnlineLobbyError(null)}
+                  capacityFullNotice={
+                    rtdbLifecycle.capacityFull ? RTDB_CAPACITY_FULL_MESSAGE : null
+                  }
+                  onPlayOfflineStockfish={() => {
+                    if (coachReviewActive) handleExitCoachReview();
+                    setActiveTab('new_game');
+                    setNewGameSubTab('bot');
+                  }}
                 />
               }
               playersTabContent={
@@ -4875,7 +6036,10 @@ export default function App() {
                   incomingRequests={incomingFriendRequests}
                   outgoingRequests={outgoingFriendRequests}
                   allPlayers={publicPlayers}
+                  livePresencePlayers={livePresencePlayers}
                   onlineUids={onlineUids}
+                  playerStatusByUid={rtdbStatusByUid}
+                  myActivityStatus={myActivityStatus}
                   globalOnlineCount={globalOnlineCount}
                   onOpenAccountModal={() => setAccountModalOpen(true)}
                   onSendFriendRequestByProfile={async (target) => {
@@ -4901,14 +6065,7 @@ export default function App() {
                     if (!onlineProfile) return;
                     await removeFriend(onlineProfile.uid, friendUid);
                   }}
-                  onChallengeFriend={(targetName) => {
-                    setActiveTab('new_game');
-                    setNewGameSubTab('online');
-                    handleCreatePrivateRoom();
-                    flashNotice(
-                      `Created private room for ${targetName} — share the room code or link!`
-                    );
-                  }}
+                  onChallengeFriend={handleChallengePlayer}
                 />
               }
             />
@@ -5001,6 +6158,7 @@ export default function App() {
       />
     </div>
     {dioTimeSkipKey !== null && <DioTimeSkipScreenOverlay activeKey={dioTimeSkipKey} />}
+    {vfxList.some((v) => v.kind === 'annihilation') && <LevyAnnihilationVfx />}
     </>
   );
 }

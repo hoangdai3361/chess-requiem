@@ -1,15 +1,29 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { subscribeCachedProfileNotice } from '../multiplayer/account';
 import {
   FriendEntry,
   FriendRequestEntry,
   PublicPlayerEntry,
+  refreshPlayersDirectory,
   SendFriendRequestResult,
 } from '../multiplayer/players';
-import { isAdminUsername, OnlineUserProfile } from '../multiplayer/types';
+import {
+  getPlayerStatusDisplay,
+  LivePresencePlayer,
+  mergePublicAndPresencePlayers,
+  resolvePlayerActivityStatus,
+} from '../multiplayer/presence';
+import {
+  isAdminUsername,
+  OnlineUserProfile,
+  PlayerActivityStatus,
+} from '../multiplayer/types';
 import { AdminTagBadge } from './OnlineChatBar';
 import {
+  AlertCircle,
   Check,
   Clock,
+  RefreshCw,
   Search,
   Swords,
   UserCheck,
@@ -26,6 +40,9 @@ interface ChessPlayersPanelProps {
   outgoingRequests: FriendRequestEntry[];
   allPlayers: PublicPlayerEntry[];
   onlineUids: Set<string>;
+  playerStatusByUid?: ReadonlyMap<string, PlayerActivityStatus>;
+  livePresencePlayers?: LivePresencePlayer[];
+  myActivityStatus?: PlayerActivityStatus;
   globalOnlineCount: number | null;
   onOpenAccountModal: () => void;
   onSendFriendRequestByProfile: (player: PublicPlayerEntry) => Promise<SendFriendRequestResult>;
@@ -33,11 +50,11 @@ interface ChessPlayersPanelProps {
   onAcceptFriendRequest: (req: FriendRequestEntry) => Promise<void>;
   onDeclineOrCancelFriendRequest: (reqId: string) => Promise<void>;
   onRemoveFriend: (friendUid: string) => Promise<void>;
-  onChallengeFriend: (targetName: string) => void;
+  onChallengeFriend: (target: { uid: string; displayName: string }) => void;
 }
 
 type PlayersSubTab = 'friends' | 'all';
-type StatusFilter = 'all' | 'online';
+type StatusFilter = 'all' | 'active' | 'online' | 'in_match' | 'in_custom_match' | 'in_bot_match';
 
 function avatarHue(name: string): string {
   const palette = [
@@ -98,6 +115,9 @@ export const ChessPlayersPanel: React.FC<ChessPlayersPanelProps> = ({
   outgoingRequests,
   allPlayers,
   onlineUids,
+  playerStatusByUid,
+  livePresencePlayers = [],
+  myActivityStatus,
   globalOnlineCount,
   onOpenAccountModal,
   onSendFriendRequestByProfile,
@@ -112,7 +132,32 @@ export const ChessPlayersPanel: React.FC<ChessPlayersPanelProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [refreshingDirectory, setRefreshingDirectory] = useState(false);
+  const [cachedProfileNotice, setCachedProfileNotice] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null);
+
+  useEffect(() => {
+    // Respect 60-second in-memory TTL cache when switching tabs
+    void refreshPlayersDirectory(profile?.uid, false).catch(() => {});
+  }, [profile?.uid]);
+
+  useEffect(() => {
+    return subscribeCachedProfileNotice((notice) => {
+      setCachedProfileNotice(notice);
+    });
+  }, []);
+
+  const handleManualRefresh = async () => {
+    if (refreshingDirectory) return;
+    setRefreshingDirectory(true);
+    try {
+      await refreshPlayersDirectory(profile?.uid, true);
+    } catch {
+      // Ignore transient refresh error
+    } finally {
+      setRefreshingDirectory(false);
+    }
+  };
 
   const friendUidSet = useMemo(
     () => new Set(friends.map((f) => f.friendUid)),
@@ -145,11 +190,52 @@ export const ChessPlayersPanel: React.FC<ChessPlayersPanelProps> = ({
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
 
+  const effectiveRtdbStatusByUid = useMemo(() => {
+    const merged = new Map<string, PlayerActivityStatus>();
+    if (playerStatusByUid) {
+      playerStatusByUid.forEach((st, uid) => merged.set(uid, st));
+    }
+    onlineUids.forEach((uid) => {
+      if (!merged.has(uid)) {
+        merged.set(uid, 'online');
+      }
+    });
+    if (profile?.uid && myActivityStatus && myActivityStatus !== 'offline') {
+      merged.set(profile.uid, myActivityStatus);
+    }
+    return merged;
+  }, [playerStatusByUid, onlineUids, profile?.uid, myActivityStatus]);
+
+  const matchesStatusFilter = (status: PlayerActivityStatus): boolean => {
+    if (statusFilter === 'all') return true;
+    if (statusFilter === 'active') return status !== 'offline';
+    return status === statusFilter;
+  };
+
+  const statusSortRank = (status: PlayerActivityStatus): number => {
+    switch (status) {
+      case 'in_match':
+        return 4;
+      case 'in_custom_match':
+        return 3;
+      case 'in_bot_match':
+        return 2;
+      case 'online':
+        return 1;
+      default:
+        return 0;
+    }
+  };
+
   const filteredFriends = useMemo(() => {
     return friends
       .map((f) => {
         const pub = publicByUid.get(f.friendUid);
-        const isOnline = onlineUids.has(f.friendUid);
+        const status = resolvePlayerActivityStatus({
+          uid: f.friendUid,
+          rtdbStatusByUid: effectiveRtdbStatusByUid,
+        });
+        const statusMeta = getPlayerStatusDisplay(status);
         return {
           uid: f.friendUid,
           displayName: pub?.displayName ?? f.displayName,
@@ -159,36 +245,61 @@ export const ChessPlayersPanel: React.FC<ChessPlayersPanelProps> = ({
           losses: pub?.losses ?? 0,
           draws: pub?.draws ?? 0,
           gamesPlayed: pub?.gamesPlayed ?? 0,
-          isOnline,
+          status,
+          statusMeta,
+          isOnline: statusMeta.isActive,
         };
       })
       .filter((row) => {
-        if (statusFilter === 'online' && !row.isOnline) return false;
+        if (!matchesStatusFilter(row.status)) return false;
         if (normalizedQuery && !row.normalizedName.includes(normalizedQuery)) return false;
         return true;
       })
-      .sort((a, b) => Number(b.isOnline) - Number(a.isOnline) || a.displayName.localeCompare(b.displayName));
-  }, [friends, publicByUid, onlineUids, statusFilter, normalizedQuery]);
+      .sort(
+        (a, b) =>
+          statusSortRank(b.status) - statusSortRank(a.status) ||
+          a.displayName.localeCompare(b.displayName)
+      );
+  }, [friends, publicByUid, effectiveRtdbStatusByUid, statusFilter, normalizedQuery]);
+
+  const mergedAllPlayers = useMemo(
+    () => mergePublicAndPresencePlayers(allPlayers, livePresencePlayers),
+    [allPlayers, livePresencePlayers]
+  );
 
   const filteredAllPlayers = useMemo(() => {
-    return allPlayers
-      .map((p) => ({
-        ...p,
-        isOnline: onlineUids.has(p.uid),
-        isMe: profile?.uid === p.uid,
-        isFriend: friendUidSet.has(p.uid),
-        outgoingReq: outgoingByTargetUid.get(p.uid) ?? null,
-        incomingReq: incomingBySenderUid.get(p.uid) ?? null,
-      }))
+    return mergedAllPlayers
+      .map((p) => {
+        const status = resolvePlayerActivityStatus({
+          uid: p.uid,
+          rtdbStatusByUid: effectiveRtdbStatusByUid,
+        });
+        const statusMeta = getPlayerStatusDisplay(status);
+        return {
+          ...p,
+          status,
+          statusMeta,
+          isOnline: statusMeta.isActive,
+          isMe: profile?.uid === p.uid,
+          isFriend: friendUidSet.has(p.uid),
+          outgoingReq: outgoingByTargetUid.get(p.uid) ?? null,
+          incomingReq: incomingBySenderUid.get(p.uid) ?? null,
+        };
+      })
       .filter((row) => {
-        if (statusFilter === 'online' && !row.isOnline) return false;
+        if (!matchesStatusFilter(row.status)) return false;
         if (normalizedQuery && !row.normalizedName.includes(normalizedQuery)) return false;
         return true;
       })
-      .sort((a, b) => Number(b.isOnline) - Number(a.isOnline) || b.gamesPlayed - a.gamesPlayed);
+      .sort(
+        (a, b) =>
+          statusSortRank(b.status) - statusSortRank(a.status) ||
+          b.gamesPlayed - a.gamesPlayed ||
+          a.displayName.localeCompare(b.displayName)
+      );
   }, [
-    allPlayers,
-    onlineUids,
+    mergedAllPlayers,
+    effectiveRtdbStatusByUid,
     profile?.uid,
     friendUidSet,
     outgoingByTargetUid,
@@ -368,7 +479,7 @@ export const ChessPlayersPanel: React.FC<ChessPlayersPanelProps> = ({
         </form>
       )}
 
-      {/* Search filter + Status filter row */}
+      {/* Search filter + Status filter + Refresh button row */}
       <div className="flex items-center gap-2 border-b border-white/8 bg-[#262421] px-3 py-2">
         <div className="relative flex-1">
           <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#8b8884]" />
@@ -388,9 +499,35 @@ export const ChessPlayersPanel: React.FC<ChessPlayersPanelProps> = ({
           className="rounded-[4px] border border-white/10 bg-[#211f1c] px-2 py-1.5 text-xs font-semibold text-[#d6d3cd] focus:border-[#81b64c] focus:outline-none"
         >
           <option value="all">Status: All</option>
+          <option value="active">Active</option>
           <option value="online">Online</option>
+          <option value="in_match">In Match</option>
+          <option value="in_custom_match">In Custom Match</option>
+          <option value="in_bot_match">In Bot Match</option>
         </select>
+        <button
+          type="button"
+          data-testid="refresh-players-btn"
+          disabled={refreshingDirectory}
+          onClick={handleManualRefresh}
+          title="Refresh players and friends list"
+          aria-label="Refresh players and friends list"
+          className="flex shrink-0 items-center gap-1 rounded-[4px] border border-white/10 bg-[#211f1c] px-2 py-1.5 text-xs font-bold text-[#d6d3cd] hover:bg-[#302e2b] hover:text-white disabled:opacity-50"
+        >
+          <RefreshCw className={`h-3.5 w-3.5 ${refreshingDirectory ? 'animate-spin text-[#81b64c]' : ''}`} />
+          <span>Refresh</span>
+        </button>
       </div>
+
+      {cachedProfileNotice && (
+        <div
+          data-testid="players-cached-profile-notice"
+          className="flex items-center gap-2 border-b border-amber-400/25 bg-amber-500/10 px-3 py-1.5 text-[11px] font-semibold text-amber-200"
+        >
+          <AlertCircle className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+          <span>{cachedProfileNotice}</span>
+        </div>
+      )}
 
       {feedback && (
         <div
@@ -573,17 +710,17 @@ export const ChessPlayersPanel: React.FC<ChessPlayersPanelProps> = ({
                         avatarUrl={f.avatarUrl}
                       />
                       <div className="min-w-0">
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
                           <span className="truncate text-xs font-bold text-white">
                             {f.displayName}
                           </span>
                           {isAdminUsername(f.displayName) && <AdminTagBadge />}
                           <span
-                            className={`text-[10px] font-semibold ${
-                              f.isOnline ? 'text-emerald-400' : 'text-[#8b8884]'
-                            }`}
+                            data-testid={`friend-status-${f.uid}`}
+                            className={`inline-flex items-center gap-1 text-[10px] font-semibold ${f.statusMeta.textClass}`}
                           >
-                            · {f.isOnline ? 'Online' : 'Offline'}
+                            <span className={`h-1.5 w-1.5 rounded-full ${f.statusMeta.dotClass}`} />
+                            {f.statusMeta.label}
                           </span>
                         </div>
                         <div className="font-mono-tabular text-[10px] text-[#9e9b96]">
@@ -596,8 +733,8 @@ export const ChessPlayersPanel: React.FC<ChessPlayersPanelProps> = ({
                     <div className="flex shrink-0 items-center gap-1">
                       <button
                         type="button"
-                        onClick={() => onChallengeFriend(f.displayName)}
-                        title={`Challenge ${f.displayName}`}
+                        onClick={() => onChallengeFriend({ uid: f.uid, displayName: f.displayName })}
+                        title={`Send match invite to ${f.displayName}`}
                         className="flex items-center gap-1 rounded-[4px] bg-[#383531] px-2 py-1 text-[11px] font-bold text-[#e7e5e2] hover:bg-[#81b64c] hover:text-white"
                       >
                         <Swords className="h-3 w-3" />
@@ -636,7 +773,7 @@ export const ChessPlayersPanel: React.FC<ChessPlayersPanelProps> = ({
                     avatarUrl={p.avatarUrl}
                   />
                   <div className="min-w-0">
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <span className="truncate text-xs font-bold text-white">
                         {p.displayName}
                       </span>
@@ -645,11 +782,11 @@ export const ChessPlayersPanel: React.FC<ChessPlayersPanelProps> = ({
                         <span className="text-[10px] font-bold text-[#81b64c]">(You)</span>
                       )}
                       <span
-                        className={`text-[10px] font-semibold ${
-                          p.isOnline ? 'text-emerald-400' : 'text-[#8b8884]'
-                        }`}
+                        data-testid={`player-status-${p.uid}`}
+                        className={`inline-flex items-center gap-1 text-[10px] font-semibold ${p.statusMeta.textClass}`}
                       >
-                        · {p.isOnline ? 'Online' : 'Offline'}
+                        <span className={`h-1.5 w-1.5 rounded-full ${p.statusMeta.dotClass}`} />
+                        {p.statusMeta.label}
                       </span>
                     </div>
                     <div className="font-mono-tabular text-[10px] text-[#9e9b96]">
@@ -693,8 +830,8 @@ export const ChessPlayersPanel: React.FC<ChessPlayersPanelProps> = ({
                     )}
                     <button
                       type="button"
-                      onClick={() => onChallengeFriend(p.displayName)}
-                      title={`Challenge ${p.displayName}`}
+                      onClick={() => onChallengeFriend({ uid: p.uid, displayName: p.displayName })}
+                      title={`Send match invite to ${p.displayName}`}
                       className="rounded-[4px] bg-[#302e2b] p-1.5 text-[#d6d3cd] hover:bg-[#3c3935] hover:text-white"
                       aria-label={`Challenge ${p.displayName}`}
                     >

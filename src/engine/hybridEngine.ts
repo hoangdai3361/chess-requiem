@@ -2,6 +2,7 @@ import {
   generateLegalMoves,
   isStrictlyOrthodoxPosition,
   toOrthodoxFen,
+  toPhase1LevyStockfishFen,
   toSanitizedProjectionFen,
   uciToChessMove,
 } from './rules';
@@ -44,11 +45,12 @@ export class HybridChessEngine {
 
   public async chooseMove(state: GameState, elo: number): Promise<EngineMoveResult> {
     const orthodoxFen = toOrthodoxFen(state);
+    const stockfishFen = orthodoxFen ?? toPhase1LevyStockfishFen(state);
 
-    if (orthodoxFen && this.stockfish.getHealth() !== 'unavailable') {
+    if (stockfishFen && this.stockfish.getHealth() !== 'unavailable') {
       try {
         // For very low Elo (< 900), occasionally mix a mild human inaccuracy
-        const sfRes = await this.stockfish.getBestMove(orthodoxFen, elo, 9000);
+        const sfRes = await this.stockfish.getBestMove(stockfishFen, elo, 9000);
         if (sfRes.bestMoveUci) {
           const parsed = uciToChessMove(state, sfRes.bestMoveUci);
           if (parsed) {
@@ -86,7 +88,7 @@ export class HybridChessEngine {
   }
 
   public async evaluatePosition(state: GameState, depth = 9): Promise<EvalScore> {
-    const orthodoxFen = toOrthodoxFen(state);
+    const orthodoxFen = toOrthodoxFen(state) ?? toPhase1LevyStockfishFen(state);
     if (orthodoxFen && this.stockfish.getHealth() !== 'unavailable') {
       try {
         const sfEval = await this.stockfish.evaluatePosition(orthodoxFen, depth, 6500);

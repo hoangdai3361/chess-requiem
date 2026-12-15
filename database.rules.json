@@ -1,0 +1,44 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "presence": {
+      ".read": "auth != null",
+      "$uid": {
+        ".write": "auth != null && $uid === auth.uid"
+      }
+    },
+    "matchmaking_queue": {
+      ".read": "auth != null",
+      "$uid": {
+        ".write": "auth != null && ($uid === auth.uid || (data.exists() && newData.exists() && data.child('status').val() === 'waiting' && newData.child('status').val() === 'matched'))"
+      }
+    },
+    "rooms": {
+      ".read": "auth != null",
+      "$roomCode": {
+        ".write": "auth != null && (!data.exists() || data.child('hostUid').val() === auth.uid || data.child('guestUid').val() === auth.uid || !data.child('guestUid').exists() || data.child('invitedUid').val() === auth.uid)"
+      }
+    },
+    "matches": {
+      "$matchId": {
+        ".read": "auth != null && (!data.exists() || data.child('whiteUid').val() === auth.uid || data.child('blackUid').val() === auth.uid)",
+        ".write": "auth != null && ((data.exists() && (data.child('whiteUid').val() === auth.uid || data.child('blackUid').val() === auth.uid)) || (!data.exists() && newData.exists() && (newData.child('whiteUid').val() === auth.uid || newData.child('blackUid').val() === auth.uid)))",
+        "moves": {
+          ".write": "auth != null && (root.child('matches').child($matchId).child('whiteUid').val() === auth.uid || root.child('matches').child($matchId).child('blackUid').val() === auth.uid)",
+          "$seq": {
+            ".write": "auth != null && (root.child('matches').child($matchId).child('whiteUid').val() === auth.uid || root.child('matches').child($matchId).child('blackUid').val() === auth.uid)"
+          }
+        }
+      }
+    },
+    "messages": {
+      "$channelId": {
+        ".read": "auth != null",
+        "$messageId": {
+          ".write": "auth != null && !data.exists() && newData.exists() && newData.child('senderUid').val() === auth.uid"
+        }
+      }
+    }
+  }
+}

@@ -41,7 +41,7 @@ test('createOnlineModeState builds valid orthodox normal, symmetric buffed, and 
   assert.equal(requiem.pieces.every((p) => p.tier === 'requiem'), true);
 });
 
-test('anime_chaos places 4 heroes deterministically on randomized mirrored non-King slots', () => {
+test('anime_chaos places 5 heroes deterministically on randomized mirrored non-King slots (Levy Gotham on pawn rank)', () => {
   const stateA1 = createOnlineModeState('anime_chaos', 987654);
   const stateA2 = createOnlineModeState('anime_chaos', 987654);
   const stateB = createOnlineModeState('anime_chaos', 111222);
@@ -54,10 +54,10 @@ test('anime_chaos places 4 heroes deterministically on randomized mirrored non-K
   const whiteHeroesB = stateB.pieces.filter((p) => p.color === 'w' && p.tier === 'anime');
   const blackHeroesA = stateA1.pieces.filter((p) => p.color === 'b' && p.tier === 'anime');
 
-  assert.equal(whiteHeroesA.length, 4);
-  assert.equal(blackHeroesA.length, 4);
+  assert.equal(whiteHeroesA.length, 5);
+  assert.equal(blackHeroesA.length, 5);
 
-  const expectedHeroes = ['dio', 'gojo', 'saitama', 'sukuna'];
+  const expectedHeroes = ['dio', 'gojo', 'levy_gotham', 'saitama', 'sukuna'];
   assert.deepEqual(
     whiteHeroesA.map((p) => p.heroId).sort(),
     expectedHeroes
@@ -66,6 +66,12 @@ test('anime_chaos places 4 heroes deterministically on randomized mirrored non-K
     blackHeroesA.map((p) => p.heroId).sort(),
     expectedHeroes
   );
+
+  // Levy Gotham must always spawn on a mirrored pawn slot (row 6 for White, row 1 for Black)
+  const wLevy = whiteHeroesA.find((p) => p.heroId === 'levy_gotham');
+  const bLevy = blackHeroesA.find((p) => p.heroId === 'levy_gotham');
+  assert.ok(wLevy && wLevy.row === 6 && wLevy.type === 'p');
+  assert.ok(bLevy && bLevy.row === 1 && bLevy.type === 'p' && bLevy.col === wLevy.col);
 
   // Kings must remain untouched at (7, 4) and (0, 4)
   const wKing = stateA1.pieces.find((p) => p.color === 'w' && p.type === 'k');
@@ -573,4 +579,259 @@ test('filterAndOrderQueueCandidates excludes stale/self tickets and prioritizes 
   const rulesText = readFileSync(new URL('../../firestore.rules', import.meta.url), 'utf8');
   assert.equal(/\bis\s+number\b/.test(rulesText), false);
 });
+
+test('RTDB match and room normalization preserves stateSnapshot, positionCounts, and PFP avatarUrl and database.rules.json enforces auth and participant rules', async () => {
+  const {
+    encodeRtdbKey,
+    decodeRtdbKey,
+    sanitizeStateSnapshotForRtdb,
+    normalizeMatchDocFromRtdb,
+    normalizePrivateRoomDocFromRtdb,
+  } = await import('./matchmaking.ts');
+  const { readFileSync } = await import('node:fs');
+
+  const rawPosKey = 'w|1111|-|rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR.0';
+  const encodedKey = encodeRtdbKey(rawPosKey);
+  assert.equal(/[.$#[\]/]/.test(encodedKey), false, 'Encoded RTDB key must not contain forbidden RTDB key chars');
+  assert.equal(decodeRtdbKey(encodedKey), rawPosKey);
+
+  const state = createOnlineModeState('anime_chaos', 777);
+  const serializedSnapshot = sanitizeStateSnapshotForRtdb(state);
+
+  // Simulate RTDB stripping empty objects/arrays like cooldowns: {}, usedOnce: {}, activeZones: []
+  const simulatedRtdbVal = {
+    id: 'm_rtdb_test',
+    mode: 'anime_chaos',
+    matchSeed: 777,
+    timeControlSeconds: 300,
+    status: 'playing',
+    outcome: 'playing',
+    whiteUid: 'uid_w',
+    blackUid: 'uid_b',
+    players: {
+      w: {
+        uid: 'uid_w',
+        displayName: 'WhitePlayer',
+        avatarUrl: 'data:image/jpeg;base64,/9j/4AAQSkZJRg==',
+      },
+      b: {
+        uid: 'uid_b',
+        displayName: 'BlackPlayer',
+        avatarUrl: 'data:image/webp;base64,UklGRh4AAABXRUJQVlA4',
+      },
+    },
+    activeTurn: 'w',
+    stateVersion: 0,
+    stateSnapshot: {
+      ...serializedSnapshot,
+      activeZones: undefined,
+      pieces: (serializedSnapshot.pieces as Array<Record<string, unknown>>).map((p) => ({
+        ...p,
+        cooldowns: undefined,
+        usedOnce: undefined,
+      })),
+    },
+    clocks: createInitialClocks(300, 100000),
+  };
+
+  const restoredMatch = normalizeMatchDocFromRtdb(simulatedRtdbVal, 'm_rtdb_test');
+  assert.ok(restoredMatch);
+  assert.equal(restoredMatch.players.w.avatarUrl, 'data:image/jpeg;base64,/9j/4AAQSkZJRg==');
+  assert.equal(restoredMatch.players.b.avatarUrl, 'data:image/webp;base64,UklGRh4AAABXRUJQVlA4');
+  assert.equal(Array.isArray(restoredMatch.stateSnapshot.activeZones), true);
+  assert.deepEqual(restoredMatch.stateSnapshot.positionCounts, state.positionCounts);
+  assert.equal(
+    restoredMatch.stateSnapshot.pieces.every(
+      (p) => typeof p.cooldowns === 'object' && typeof p.usedOnce === 'object'
+    ),
+    true
+  );
+
+  const restoredRoom = normalizePrivateRoomDocFromRtdb(
+    {
+      roomCode: 'ABC234',
+      hostUid: 'uid_w',
+      hostDisplayName: 'WhitePlayer',
+      hostAvatarUrl: 'data:image/jpeg;base64,/9j/4AAQSkZJRg==',
+      guestUid: 'uid_b',
+      guestDisplayName: 'BlackPlayer',
+      guestAvatarUrl: 'data:image/webp;base64,UklGRh4AAABXRUJQVlA4',
+      mode: 'anime_chaos',
+      timeControl: 180,
+      status: 'ready',
+    },
+    'ABC234'
+  );
+  assert.ok(restoredRoom);
+  assert.equal(restoredRoom.timeControl, 300); // anime_chaos normalized to 5m (300s)
+  assert.equal(restoredRoom.hostAvatarUrl, 'data:image/jpeg;base64,/9j/4AAQSkZJRg==');
+  assert.equal(restoredRoom.guestAvatarUrl, 'data:image/webp;base64,UklGRh4AAABXRUJQVlA4');
+  assert.deepEqual(restoredRoom.customPieces, []);
+
+  const dbRulesRaw = readFileSync(new URL('../../database.rules.json', import.meta.url), 'utf8');
+  const dbRules = JSON.parse(dbRulesRaw) as {
+    rules: {
+      presence: { $uid: { '.write': string } };
+      matches: { $matchId: { '.write': string } };
+    };
+  };
+  assert.equal(dbRules.rules.presence.$uid['.write'].includes('$uid === auth.uid'), true);
+  assert.equal(dbRules.rules.matches.$matchId['.write'].includes('whiteUid'), true);
+  assert.equal(dbRules.rules.matches.$matchId['.write'].includes('blackUid'), true);
+});
+
+test('compact delta-move replay reconstructs stateSnapshot deterministically from initialPieces and /moves/{seq}', async () => {
+  const {
+    normalizeMatchDocFromRtdb,
+    replayMoveDeltasThroughEngine,
+  } = await import('./matchmaking.ts');
+  const { applyMove, generateLegalMoves } = await import('../engine/rules.ts');
+  const { DIRECTORY_CACHE_TTL_MS, PUBLIC_PLAYERS_QUERY_LIMIT } = await import('./players.ts');
+
+  assert.equal(PUBLIC_PLAYERS_QUERY_LIMIT, 100);
+  assert.equal(DIRECTORY_CACHE_TTL_MS, 120_000);
+
+  const initialState = createOnlineModeState('normal', 101);
+  const legal1 = generateLegalMoves(initialState, true, { requireMovedForAnimeSkills: true });
+  const e4 = legal1.find((m) => m.fromRow === 6 && m.fromCol === 4 && m.toRow === 4 && m.toCol === 4)!;
+  const afterE4 = applyMove(initialState, e4, { requireMovedForAnimeSkills: true });
+
+  const legal2 = generateLegalMoves(afterE4.state, true, { requireMovedForAnimeSkills: true });
+  const e5 = legal2.find((m) => m.fromRow === 1 && m.fromCol === 4 && m.toRow === 3 && m.toCol === 4)!;
+  const afterE5 = applyMove(afterE4.state, e5, { requireMovedForAnimeSkills: true });
+
+  const movesMap = {
+    1: {
+      seq: 1,
+      actorUid: 'uid_w',
+      type: 'move' as const,
+      payload: { move: e4 },
+      cutsceneMs: 0,
+      san: afterE4.san,
+      clocks: createInitialClocks(300, 1000),
+      timestamp: 1000,
+    },
+    2: {
+      seq: 2,
+      actorUid: 'uid_b',
+      type: 'move' as const,
+      payload: { move: e5 },
+      cutsceneMs: 0,
+      san: afterE5.san,
+      clocks: createInitialClocks(300, 2000),
+      timestamp: 2000,
+    },
+  };
+
+  const replayed = replayMoveDeltasThroughEngine(
+    initialState,
+    [movesMap[1], movesMap[2]],
+    'uid_w'
+  );
+  assert.equal(replayed.turn, 'w');
+  assert.deepEqual(replayed.pieces, afterE5.state.pieces);
+
+  // Verify normalizeMatchDocFromRtdb reconstructs stateSnapshot purely from initialPieces + moves (without storing stateSnapshot per turn)
+  const deltaOnlyRtdbVal = {
+    id: 'm_delta_only',
+    mode: 'normal',
+    matchSeed: 101,
+    timeControlSeconds: 300,
+    status: 'playing',
+    outcome: 'playing',
+    whiteUid: 'uid_w',
+    blackUid: 'uid_b',
+    players: {
+      w: { uid: 'uid_w', displayName: 'WhitePlayer', avatarUrl: null },
+      b: { uid: 'uid_b', displayName: 'BlackPlayer', avatarUrl: null },
+    },
+    initialPieces: initialState.pieces,
+    initialTurn: 'w',
+    moves: movesMap,
+    activeTurn: 'w',
+    stateVersion: 2,
+    clocks: createInitialClocks(300, 2000),
+  };
+
+  const normalized = normalizeMatchDocFromRtdb(deltaOnlyRtdbVal, 'm_delta_only');
+  assert.ok(normalized);
+  assert.equal(normalized.stateSnapshot.turn, 'w');
+  assert.deepEqual(normalized.stateSnapshot.pieces, afterE5.state.pieces);
+  assert.equal(Object.keys(normalized.moves ?? {}).length, 2);
+});
+
+test('Levy Gotham cutscene clock pauses and RTDB stateSnapshot sync preserve awakened and levy_annihilation', async () => {
+  const { sanitizeStateSnapshotForRtdb, normalizeMatchDocFromRtdb } = await import('./matchmaking.ts');
+
+  assert.equal(
+    getActionCutsceneMs(
+      'move',
+      { pieceId: 'bp', fromRow: 3, fromCol: 3, toRow: 4, toCol: 4 },
+      { levyAwakening: true }
+    ),
+    2100
+  );
+  assert.equal(
+    getActionCutsceneMs('skill', {
+      pieceId: 'w_levy',
+      fromRow: 4,
+      fromCol: 4,
+      toRow: 0,
+      toCol: 0,
+      skillId: 'laser_eye',
+    }),
+    950
+  );
+  assert.equal(
+    getActionCutsceneMs('skill', {
+      pieceId: 'w_levy',
+      fromRow: 4,
+      fromCol: 4,
+      toRow: 4,
+      toCol: 4,
+      skillId: 'annihilation',
+    }),
+    2800
+  );
+
+  const base = createOnlineModeState('anime_chaos', 909);
+  const wLevy = base.pieces.find((p) => p.color === 'w' && p.heroId === 'levy_gotham')!;
+  wLevy.awakened = true;
+  base.pieces = [wLevy];
+  base.status = 'levy_annihilation';
+  base.winner = 'w';
+
+  const serialized = sanitizeStateSnapshotForRtdb(base);
+  const restored = normalizeMatchDocFromRtdb(
+    {
+      id: 'm_levy_rtdb',
+      mode: 'anime_chaos',
+      matchSeed: 909,
+      timeControlSeconds: 300,
+      status: 'finished',
+      outcome: 'levy_annihilation',
+      winner: 'w',
+      whiteUid: 'uid_w',
+      blackUid: 'uid_b',
+      players: {
+        w: { uid: 'uid_w', displayName: 'WhitePlayer', avatarUrl: null },
+        b: { uid: 'uid_b', displayName: 'BlackPlayer', avatarUrl: null },
+      },
+      activeTurn: 'w',
+      stateVersion: 5,
+      stateSnapshot: serialized,
+      clocks: createInitialClocks(300, 1000),
+    },
+    'm_levy_rtdb'
+  );
+
+  assert.ok(restored);
+  assert.equal(restored.stateSnapshot.status, 'levy_annihilation');
+  assert.equal(restored.stateSnapshot.pieces.length, 1);
+  assert.equal(restored.stateSnapshot.pieces[0].heroId, 'levy_gotham');
+  assert.equal(restored.stateSnapshot.pieces[0].awakened, true);
+});
+
+
+
 

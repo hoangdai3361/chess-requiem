@@ -10,12 +10,16 @@ import {
   getBlockedCapturesForPiece,
   getMatchMoveCount,
   getPieceAt,
+  getPieceSkills,
   groupHistoryIntoMoveRows,
   isSkillAvailable,
   isStrictlyOrthodoxPosition,
+  SKILL_DEFINITIONS,
   toOrthodoxFen,
+  toPhase1LevyStockfishFen,
   toSanitizedProjectionFen,
 } from './rules';
+import { searchBestVariantMove } from './variantAI';
 import { HistorySnapshot, Piece } from './types';
 
 function mk(
@@ -646,3 +650,401 @@ test('Online mode requires anime pieces to move at least once before activating 
   assert.equal(isSkillAvailable(movedGojo, 'hollow_purple', backToWhite, false, onlineOpts), true);
   assert.equal(isSkillAvailable(unmovedDio, 'za_warudo', backToWhite, false, onlineOpts), false);
 });
+
+test('Diavolo Prototype mode, movement, Epitaph passive, Time Erase phasing, and Crimson Chop work end-to-end', () => {
+  // 1. king_crimson_lab mode places White Diavolo on d1 (7,3) and Black DIO on d8 (0,3)
+  const lab = createModeState('king_crimson_lab');
+  assert.equal(isStrictlyOrthodoxPosition(lab), false);
+  const kcLab = getPieceAt(lab.pieces, 7, 3);
+  const dioLab = getPieceAt(lab.pieces, 0, 3);
+  assert.equal(kcLab?.heroId, 'king_crimson');
+  assert.equal(kcLab?.color, 'w');
+  assert.equal(dioLab?.heroId, 'dio');
+  assert.equal(dioLab?.color, 'b');
+
+  // 2. Movement (2-tile Queen + Knight leaps) and Epitaph passive (blocks >=2 square standard attacks when Time Erase is off CD)
+  const state = createGameStateFromPieces(
+    [
+      mk('wk', 'w', 'k', 7, 4),
+      mk('bk', 'b', 'k', 0, 4),
+      mk('kc', 'w', 'q', 4, 4, 'anime', 'king_crimson'),
+      mk('wp_block', 'w', 'p', 3, 4), // blocks (2,4) normally, passable during Time Erase
+      mk('br_far', 'b', 'r', 4, 0), // 4 squares away -> blocked by Epitaph while Time Erase is ready
+      mk('bp_adj', 'b', 'p', 3, 3), // adjacent diagonal -> can capture Diavolo
+      mk('b_gojo', 'b', 'q', 2, 2, 'anime', 'gojo'), // 2 squares away -> valid Crimson Chop target (bypasses Infinity)
+      mk('b_saitama', 'b', 'q', 2, 6, 'anime', 'saitama'), // 2 squares away -> immune to Crimson Chop
+    ],
+    'b'
+  );
+
+  // Distant Black Rook (4,0) is blocked by Epitaph while Time Erase CD === 0
+  const farRookMoves = generateLegalMoves(state, false).filter((m) => m.pieceId === 'br_far');
+  assert.equal(
+    farRookMoves.some((m) => m.toRow === 4 && m.toCol === 4),
+    false,
+    'Epitaph blocks distant Rook capture while Time Erase is ready'
+  );
+  const epitaphBlock = getBlockedCaptureAt(state, 'br_far', 4, 4);
+  assert.ok(epitaphBlock, 'Blocked distant capture reports Epitaph knockback reason');
+  assert.match(epitaphBlock.reason, /Diavolo foresaw.*Time Erase/i);
+
+  // Adjacent Black Pawn (3,3) CAN capture King Crimson (4,4)
+  const adjPawnMoves = generateLegalMoves(state, false).filter((m) => m.pieceId === 'bp_adj');
+  assert.equal(
+    adjPawnMoves.some((m) => m.toRow === 4 && m.toCol === 4),
+    true,
+    'Adjacent enemy can capture King Crimson past Epitaph'
+  );
+
+  // Switch to White to verify normal movement (blocked by wp_block at 3,4, can Knight-leap to 2,3)
+  const whiteState = { ...state, turn: 'w' as const };
+  const normalKcMoves = generateLegalMoves(whiteState, false).filter((m) => m.pieceId === 'kc');
+  assert.equal(
+    normalKcMoves.some((m) => m.toRow === 2 && m.toCol === 4),
+    false,
+    'Without Time Erase, King Crimson cannot phase through friendly pawn at (3,4)'
+  );
+  assert.equal(
+    normalKcMoves.some((m) => m.toRow === 2 && m.toCol === 3),
+    true,
+    'King Crimson can make Knight ambush leap to (2,3)'
+  );
+  assert.equal(
+    normalKcMoves.some((m) => m.toRow === 1 && m.toCol === 4),
+    false,
+    'King Crimson Queen slide is capped at 2 tiles'
+  );
+
+  // 3. Activate Time Erase -> extraTurnsRemaining = 2, timeStopSource = 'time_erase', phasing unlocked
+  const teMove = generateLegalMoves(whiteState, true).find(
+    (m) => m.pieceId === 'kc' && m.skillId === 'time_erase'
+  );
+  assert.ok(teMove, 'King Crimson can activate Time Erase');
+  const te1 = applyMove(whiteState, teMove).state;
+  assert.equal(te1.turn, 'w');
+  assert.equal(te1.extraTurnsRemaining, 2);
+  assert.equal(te1.timeStopSource, 'time_erase');
+  const kcAfterTe = getPieceAt(te1.pieces, 4, 4)!;
+  assert.equal(kcAfterTe.cooldowns.time_erase, 5);
+
+  // During Time Erase, King Crimson phases through wp_block at (3,4) to reach (2,4)!
+  const phasedMove = generateLegalMoves(te1, false).find(
+    (m) => m.pieceId === 'kc' && m.toRow === 2 && m.toCol === 4
+  );
+  assert.ok(phasedMove, 'During Time Erase, King Crimson phases through 1 blocker to (2,4)');
+
+  // Crimson Chop targets enemy Gojo (2,2) bypassing Infinity, and spares Saitama (2,6)
+  const chopMoves = generateLegalMoves(te1, true).filter(
+    (m) => m.pieceId === 'kc' && m.skillId === 'crimson_chop'
+  );
+  assert.equal(
+    chopMoves.some((m) => m.toRow === 2 && m.toCol === 2),
+    true,
+    'Crimson Chop can target enemy Gojo within 2 squares (bypasses Infinity)'
+  );
+  assert.equal(
+    chopMoves.some((m) => m.toRow === 2 && m.toCol === 6),
+    false,
+    'Crimson Chop spares Saitama'
+  );
+
+  // Execute Crimson Chop onto Gojo (2,2) on erased turn 1 -> teleports to (2,2), destroys Gojo, reduces Time Erase CD by 1
+  const chopGojo = chopMoves.find((m) => m.toRow === 2 && m.toCol === 2)!;
+  const te2 = applyMove(te1, chopGojo).state;
+  assert.equal(te2.turn, 'w', 'Still White turn for erased turn 2');
+  assert.equal(te2.extraTurnsRemaining, 1);
+  const kcAfterChop = getPieceAt(te2.pieces, 2, 2);
+  assert.equal(kcAfterChop?.id, 'kc', 'King Crimson teleports onto chopped target square');
+  assert.equal(te2.pieces.some((p) => p.id === 'b_gojo'), false, 'Gojo obliterated by Crimson Chop');
+  assert.equal(
+    kcAfterChop?.cooldowns.time_erase,
+    3,
+    'Crimson Chop reduces Time Erase cooldown by 1 extra turn on top of the turn tick (5 -> 4 -> 3)'
+  );
+
+  // Enemy King at (0,4) cannot be captured on erased turn 2 (even though KC at (2,2) is 2 diagonal tiles away!)
+  const legalTe2 = generateLegalMoves(te2, true);
+  assert.equal(
+    legalTe2.some((m) => m.toRow === 0 && m.toCol === 4),
+    false,
+    'Enemy King cannot be captured during Time Erase'
+  );
+
+  // Finish erased turn 2 by moving King Crimson (2,2) -> (4,2); turn passes to Black
+  const kcStep2 = legalTe2.find((m) => m.pieceId === 'kc' && !m.skillId && m.toRow === 4 && m.toCol === 2)!;
+  assert.ok(kcStep2);
+  const afterTe = applyMove(te2, kcStep2).state;
+  assert.equal(afterTe.turn, 'b', 'Turn passes to Black after second erased turn');
+  assert.equal(afterTe.extraTurnsRemaining, 0);
+  assert.equal(afterTe.timeStopSource, null);
+
+  // Because Time Erase is now on cooldown, Epitaph is inactive and Black Rook at (4,0) CAN capture KC at (4,2)
+  const rookCaptureAfterCd = generateLegalMoves(afterTe, false).find(
+    (m) => m.pieceId === 'br_far' && m.toRow === 4 && m.toCol === 2
+  );
+  assert.ok(rookCaptureAfterCd, 'Distant Rook can capture King Crimson while Time Erase is on cooldown');
+
+  // 4. Move & Capture VFX routing
+  const kcMoveVfx = getAnimeMoveVfxPlan('king_crimson', false);
+  const kcCapVfx = getAnimeMoveVfxPlan('king_crimson', true);
+  assert.equal(kcMoveVfx?.vfxKind, 'king_crimson_move');
+  assert.equal(kcMoveVfx?.audioKind, 'king_crimson_move');
+  assert.equal(kcMoveVfx?.instantTeleport, true);
+  assert.equal(kcCapVfx?.vfxKind, 'king_crimson_capture');
+  assert.equal(kcCapVfx?.audioKind, 'king_crimson_capture');
+  assert.equal(kcCapVfx?.screenShake, true);
+  assert.equal(isInstantTeleportHero('king_crimson'), true);
+});
+
+test('Jotaro Kujo matches DIO moves/passive/ZA WARUDO/SFX exactly and replaces Road Roller with 3-square Star Finger', () => {
+  // 1. jotaro_vs_dio mode places White Jotaro on d1 (7,3) and Black DIO on d8 (0,3)
+  const modeState = createModeState('jotaro_vs_dio');
+  const jotaroStart = getPieceAt(modeState.pieces, 7, 3);
+  const dioStart = getPieceAt(modeState.pieces, 0, 3);
+  assert.equal(jotaroStart?.heroId, 'jotaro');
+  assert.equal(jotaroStart?.type, 'b');
+  assert.equal(dioStart?.heroId, 'dio');
+
+  // 2. Movement matches DIO (Bishop + Knight) and skills are ZA WARUDO + Star Finger (no Road Roller)
+  const state = createGameStateFromPieces([
+    mk('wk', 'w', 'k', 7, 0),
+    mk('bk', 'b', 'k', 0, 7),
+    mk('jotaro', 'w', 'b', 4, 3, 'anime', 'jotaro'),
+    mk('b_gojo', 'b', 'q', 2, 3, 'anime', 'gojo'), // 2 squares north -> hit by Star Finger (bypasses Infinity)
+    mk('bp_3', 'b', 'p', 1, 3, 'standard'), // 3 squares north -> hit by Star Finger
+    mk('br_4', 'b', 'r', 0, 3, 'standard'), // 4 squares north -> OUT OF RANGE of 3-square Star Finger!
+    mk('b_saitama', 'b', 'q', 4, 5, 'anime', 'saitama'), // 2 squares east -> spared by Star Finger
+    mk('bp_diag', 'b', 'p', 2, 1, 'standard'), // diagonal bishop target for capture cooldown passive check
+  ]);
+
+  const legal = generateLegalMoves(state, true).filter((m) => m.pieceId === 'jotaro');
+  // Knight move (4,3) -> (2,4) & Bishop move (4,3) -> (2,1) both legal
+  assert.ok(legal.some((m) => !m.skillId && m.toRow === 2 && m.toCol === 4), 'Jotaro has Knight jump');
+  assert.ok(legal.some((m) => !m.skillId && m.toRow === 2 && m.toCol === 1), 'Jotaro has Bishop diagonal');
+  assert.ok(legal.some((m) => m.skillId === 'za_warudo'), 'Jotaro has ZA WARUDO');
+  assert.ok(legal.some((m) => m.skillId === 'star_finger'), 'Jotaro has Star Finger');
+  assert.equal(legal.some((m) => m.skillId === 'road_roller'), false, 'Jotaro does NOT have Road Roller');
+
+  // 3. Fire Star Finger North (-1, 0): kills Gojo (2,3) bypassing Infinity and Pawn (1,3), spares Rook (0,3) at distance 4
+  const sfNorth = legal.find(
+    (m) => m.skillId === 'star_finger' && m.skillDirection?.dr === -1 && m.skillDirection?.dc === 0
+  );
+  assert.ok(sfNorth, 'Star Finger north ray is available');
+  const afterSf = applyMove(state, sfNorth).state;
+  assert.equal(getPieceAt(afterSf.pieces, 2, 3), undefined, 'Star Finger impales Gojo through Infinity');
+  assert.equal(getPieceAt(afterSf.pieces, 1, 3), undefined, 'Star Finger impales Pawn at distance 3');
+  assert.ok(getPieceAt(afterSf.pieces, 0, 3), 'Rook at distance 4 is beyond Star Finger 3-square reach');
+  assert.equal(getPieceAt(afterSf.pieces, 4, 3)?.id, 'jotaro', 'Jotaro stays on his square after Star Finger');
+  assert.equal(getPieceAt(afterSf.pieces, 4, 3)?.cooldowns.star_finger, 3, 'Star Finger CD ticks from 4 -> 3 at end of cast turn');
+
+  // Star Finger East does NOT generate a hit against Saitama alone
+  assert.equal(
+    legal.some((m) => m.skillId === 'star_finger' && m.skillDirection?.dr === 0 && m.skillDirection?.dc === 1),
+    false,
+    'Star Finger spares Saitama'
+  );
+
+  // 4. Black replies, then compare Jotaro quiet move (3 -> 2) vs capture passive (3 -> 1)
+  const bReply = generateLegalMoves(afterSf, false).find((m) => m.pieceId === 'bk')!;
+  const backToWhite = applyMove(afterSf, bReply).state;
+  const jotaroQuiet = generateLegalMoves(backToWhite, false).find(
+    (m) => m.pieceId === 'jotaro' && m.toRow === 2 && m.toCol === 4
+  )!;
+  assert.ok(jotaroQuiet);
+  const afterQuiet = applyMove(backToWhite, jotaroQuiet).state;
+  assert.equal(
+    getPieceAt(afterQuiet.pieces, 2, 4)?.cooldowns.star_finger,
+    2,
+    'Quiet move ticks Star Finger CD by 1 (3 -> 2)'
+  );
+
+  const jotaroCap = generateLegalMoves(backToWhite, false).find(
+    (m) => m.pieceId === 'jotaro' && m.toRow === 2 && m.toCol === 1
+  )!;
+  assert.ok(jotaroCap);
+  const afterCap = applyMove(backToWhite, jotaroCap).state;
+  assert.equal(
+    getPieceAt(afterCap.pieces, 2, 1)?.cooldowns.star_finger,
+    1,
+    'Jotaro capture passive shaves 1 extra turn off Star Finger CD (3 -> 2 passive -> 1 turn tick)'
+  );
+
+  // 4b. Jotaro ZA WARUDO grants 2 consecutive turns identically to DIO
+  const zwMove = legal.find((m) => m.skillId === 'za_warudo')!;
+  const afterZw = applyMove(state, zwMove).state;
+  assert.equal(afterZw.turn, 'w');
+  assert.equal(afterZw.extraTurnsRemaining, 2);
+  assert.equal(afterZw.timeStopOwner, 'w');
+  assert.equal(afterZw.timeStopSource, 'za_warudo');
+
+  // 5. Move & Capture VFX + SFX routing matches DIO identically
+  assert.deepEqual(
+    getAnimeMoveVfxPlan('jotaro', false, { isTimeStopped: false }),
+    getAnimeMoveVfxPlan('dio', false, { isTimeStopped: false })
+  );
+  assert.deepEqual(
+    getAnimeMoveVfxPlan('jotaro', false, { isTimeStopped: true }),
+    getAnimeMoveVfxPlan('dio', false, { isTimeStopped: true })
+  );
+  assert.deepEqual(
+    getAnimeMoveVfxPlan('jotaro', true, { isTimeStopped: false }),
+    getAnimeMoveVfxPlan('dio', true, { isTimeStopped: false })
+  );
+  assert.equal(isInstantTeleportHero('jotaro', false), true);
+  assert.equal(isInstantTeleportHero('jotaro', true), false);
+});
+
+test('Levy Gotham Phase 1 behaves as a Pawn, fools Stockfish/AI, rejects undefended captures with counter-laser, and unlocks Phase 2 teleport/Laser Eye/Annihilation', () => {
+  // 1. levy_gotham_lab mode places Phase 1 Levy on e2 (6,4) and encodes as standard Pawn FEN for Stockfish
+  const lab = createModeState('levy_gotham_lab');
+  const levyStart = getPieceAt(lab.pieces, 6, 4);
+  assert.equal(levyStart?.heroId, 'levy_gotham');
+  assert.equal(levyStart?.type, 'p');
+  assert.equal(Boolean(levyStart?.awakened), false);
+  assert.deepEqual(getPieceSkills(levyStart!), [], 'Phase 1 Levy has no active skills');
+  assert.equal(toOrthodoxFen(lab), null, 'Strict orthodox FEN excludes anime pieces');
+  assert.equal(
+    toPhase1LevyStockfishFen(lab),
+    'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
+    'Phase 1 Levy passes to Stockfish strictly as standard Pawn P'
+  );
+
+  // Phase 1 Levy moves like a standard Pawn: e2->e3 and e2->e4
+  const e2Moves = generateLegalMoves(lab, true).filter((m) => m.pieceId === levyStart!.id);
+  assert.equal(e2Moves.length, 2);
+  const e2e4 = e2Moves.find((m) => m.toRow === 4 && m.toCol === 4)!;
+  assert.ok(e2e4);
+
+  // 2. Defended Phase 1 Levy CAN be captured normally without awakening
+  const defendedBoard = createGameStateFromPieces(
+    [
+      mk('wk', 'w', 'k', 7, 4),
+      mk('bk', 'b', 'k', 0, 4),
+      mk('levy', 'w', 'p', 4, 4, 'anime', 'levy_gotham'),
+      mk('wp_def', 'w', 'p', 5, 3, 'standard'), // defends (4,4)
+      mk('bp_att', 'b', 'p', 3, 3, 'standard'), // attacks (4,4)
+    ],
+    'b'
+  );
+  const defendedCap = generateLegalMoves(defendedBoard, false).find(
+    (m) => m.pieceId === 'bp_att' && m.toRow === 4 && m.toCol === 4
+  )!;
+  assert.ok(defendedCap);
+  const afterDefended = applyMove(defendedBoard, defendedCap);
+  assert.equal(afterDefended.levyAwakening, undefined, 'Defended Levy does NOT reject capture');
+  assert.equal(getPieceAt(afterDefended.state.pieces, 4, 4)?.id, 'bp_att');
+  assert.equal(afterDefended.state.pieces.some((p) => p.id === 'levy'), false);
+
+  // 3. Undefended Phase 1 Levy fools Hybrid AI (blind to trap!) into capturing him as a free pawn
+  const trapBoard = createGameStateFromPieces(
+    [
+      mk('wk', 'w', 'k', 7, 4),
+      mk('bk', 'b', 'k', 0, 4),
+      mk('levy', 'w', 'p', 4, 4, 'anime', 'levy_gotham'),
+      mk('bq_att', 'b', 'q', 2, 4, 'standard'), // hanging free pawn on (4,4)
+      mk('bp_other', 'b', 'p', 1, 0, 'standard'),
+    ],
+    'b'
+  );
+  const aiBest = searchBestVariantMove(trapBoard, 2200, 120);
+  assert.ok(aiBest && aiBest.bestMove, 'Variant AI finds a move');
+  assert.equal(aiBest.bestMove.pieceId, 'bq_att');
+  assert.equal(aiBest.bestMove.toRow, 4);
+  assert.equal(aiBest.bestMove.toCol, 4, 'Variant AI blindly takes undefended Phase 1 Levy as a free pawn');
+
+  // Executing that capture triggers capture rejection, awakening, and attacker disintegration on its own square!
+  const awakenedRes = applyMove(trapBoard, aiBest.bestMove);
+  assert.ok(awakenedRes.levyAwakening, 'Undefended capture triggers Levy awakening');
+  assert.equal(awakenedRes.levyAwakening.attackerPiece.id, 'bq_att');
+  assert.equal(awakenedRes.levyAwakening.fromRow, 2);
+  assert.equal(awakenedRes.levyAwakening.fromCol, 4);
+  const levyP2 = getPieceAt(awakenedRes.state.pieces, 4, 4);
+  assert.ok(levyP2 && levyP2.id === 'levy' && levyP2.awakened === true, 'Levy remains on e4 and awakens to Phase 2');
+  assert.equal(
+    awakenedRes.state.pieces.some((p) => p.id === 'bq_att'),
+    false,
+    'Attacking Black Queen is disintegrated on its own square'
+  );
+  assert.equal(
+    toPhase1LevyStockfishFen(awakenedRes.state),
+    null,
+    'Phase 2 awakened Levy routes to Variant AI (not Stockfish Pawn FEN)'
+  );
+
+  // 4. Phase 2 Levy: unrestricted teleport movement to ANY empty square + Laser Eye (0 CD, non-turn-consuming) + Annihilation (blank description)
+  const p2Skills = getPieceSkills(levyP2!);
+  assert.deepEqual(
+    p2Skills.map((s) => s.id),
+    ['laser_eye', 'annihilation']
+  );
+  assert.equal(SKILL_DEFINITIONS.laser_eye.cooldown, 0);
+  assert.equal(SKILL_DEFINITIONS.annihilation.description, '', 'Annihilation must have blank description');
+
+  const p2Legal = generateLegalMoves(awakenedRes.state, true).filter((m) => m.pieceId === 'levy');
+  const teleportMoves = p2Legal.filter((m) => !m.skillId);
+  // 64 squares minus 4 occupied pieces (wk, bk, levy, bp_other) = 60 empty squares!
+  assert.equal(teleportMoves.length, 60, 'Phase 2 Levy can move to every empty square on the board');
+  assert.ok(
+    teleportMoves.some((m) => m.toRow === 0 && m.toCol === 0),
+    'Phase 2 Levy can teleport across the entire board to a8'
+  );
+
+  // Fire Laser Eye at Black pawn on (1, 0): vaporizes pawn, 0 CD, counts as White's move (turn passes to Black)
+  const afterLaser = applyMove(awakenedRes.state, {
+    pieceId: 'levy',
+    fromRow: 4,
+    fromCol: 4,
+    toRow: 1,
+    toCol: 0,
+    skillId: 'laser_eye',
+  });
+  assert.equal(afterLaser.state.turn, 'b', 'Laser Eye counts as a move and passes the turn');
+  assert.equal(afterLaser.state.pieces.some((p) => p.id === 'bp_other'), false, 'Laser Eye vaporizes enemy non-King');
+  assert.equal(
+    getPieceAt(afterLaser.state.pieces, 4, 4)?.cooldowns.laser_eye ?? 0,
+    0,
+    'Laser Eye remains at 0 cooldown'
+  );
+
+  // Black replies with a King step so it is White's turn again
+  const bkStep = generateLegalMoves(afterLaser.state, false).find((m) => m.pieceId === 'bk')!;
+  assert.ok(bkStep);
+  const backToWhite = applyMove(afterLaser.state, bkStep).state;
+
+  // Fire Laser Eye immediately again on the very next turn (0 CD!) at Black King: King is immune, turn passes to Black
+  const afterLaserKing = applyMove(backToWhite, {
+    pieceId: 'levy',
+    fromRow: 4,
+    fromCol: 4,
+    toRow: bkStep.toRow,
+    toCol: bkStep.toCol,
+    skillId: 'laser_eye',
+  });
+  assert.ok(
+    afterLaserKing.state.pieces.some((p) => p.id === 'bk'),
+    'Laser Eye spares enemy King'
+  );
+  assert.equal(afterLaserKing.state.turn, 'b', 'Second Laser Eye also counts as a move');
+
+  // Black steps again, then White activates Annihilation
+  const bkStep2 = generateLegalMoves(afterLaserKing.state, false).find((m) => m.pieceId === 'bk')!;
+  assert.ok(bkStep2);
+  const readyForAnnih = applyMove(afterLaserKing.state, bkStep2).state;
+
+  // Activate Annihilation: erases EVERY piece except Levy Gotham (including both Kings!) and ends match with levy_annihilation
+  const afterAnnihilation = applyMove(readyForAnnih, {
+    pieceId: 'levy',
+    fromRow: 4,
+    fromCol: 4,
+    toRow: 4,
+    toCol: 4,
+    skillId: 'annihilation',
+  });
+  assert.equal(afterAnnihilation.state.pieces.length, 1, 'Only Levy Gotham survives Annihilation');
+  assert.equal(afterAnnihilation.state.pieces[0].id, 'levy');
+  assert.equal(afterAnnihilation.state.status, 'levy_annihilation');
+  assert.equal(afterAnnihilation.state.winner, 'w');
+});
+
+
+

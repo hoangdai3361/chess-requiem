@@ -70,11 +70,17 @@ export const SkillBar: React.FC<SkillBarProps> = ({
           <span
             data-testid="time-stop-banner"
             className={`font-mono-tabular text-xs font-bold ${
-              state.timeStopSource === 'unlimited_void' ? 'text-sky-300' : 'text-amber-400'
+              state.timeStopSource === 'unlimited_void'
+                ? 'text-sky-300'
+                : state.timeStopSource === 'time_erase'
+                ? 'text-rose-400'
+                : 'text-amber-400'
             }`}
           >
             {state.timeStopSource === 'unlimited_void'
               ? `Unlimited Void! ${state.extraTurnsRemaining} turn${state.extraTurnsRemaining > 1 ? 's' : ''} remaining (R/Q/K protected)`
+              : state.timeStopSource === 'time_erase'
+              ? `TIME ERASE! ${state.extraTurnsRemaining} turn${state.extraTurnsRemaining > 1 ? 's' : ''} remaining (King protected)`
               : `ZA WARUDO! ${state.extraTurnsRemaining} turn${state.extraTurnsRemaining > 1 ? 's' : ''} remaining (King protected)`}
           </span>
         )}
@@ -115,12 +121,13 @@ export const SkillBar: React.FC<SkillBarProps> = ({
                 <button
                   key={skill.id}
                   type="button"
+                  data-testid={`skill-btn-${skill.id}`}
                   disabled={!ready}
                   onClick={() => onSelectSkill(selectedPiece, skill.id)}
                   title={
                     lockedByMove
                       ? 'Online Match Rule: Move this anime piece at least once before activating its abilities.'
-                      : skill.description
+                      : skill.description || undefined
                   }
                   className={`flex items-center gap-1.5 rounded-[5px] px-2.5 py-1.5 text-xs font-bold whitespace-nowrap transition-colors ${
                     isArmed
@@ -185,6 +192,8 @@ export const SkillBar: React.FC<SkillBarProps> = ({
             {SKILL_DEFINITIONS[activeSkill.skillId].targeting === 'direction_8' ||
             SKILL_DEFINITIONS[activeSkill.skillId].targeting === 'direction_4'
               ? 'Click a direction on the board to fire'
+              : SKILL_DEFINITIONS[activeSkill.skillId].targeting === 'any_square'
+              ? 'Click any square on the board to fire'
               : 'Click highlighted target on the board'}
           </span>
           <button

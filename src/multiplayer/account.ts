@@ -95,27 +95,197 @@ export async function signInWithGoogle(): Promise<AuthSessionResult> {
   }
 }
 
+const CACHED_ONLINE_PROFILE_KEY = 'chess_requiem_cached_online_profile_v1';
+export const CACHED_PROFILE_FALLBACK_NOTICE = 'Server busy — using cached profile';
+
+let activeCachedProfileNotice: string | null = null;
+const cachedProfileNoticeListeners = new Set<(notice: string | null) => void>();
+
+function setCachedProfileNotice(notice: string | null): void {
+  if (activeCachedProfileNotice === notice) return;
+  activeCachedProfileNotice = notice;
+  cachedProfileNoticeListeners.forEach((cb) => cb(notice));
+}
+
+export function getCachedProfileNotice(): string | null {
+  return activeCachedProfileNotice;
+}
+
+export function subscribeCachedProfileNotice(
+  callback: (notice: string | null) => void
+): () => void {
+  cachedProfileNoticeListeners.add(callback);
+  callback(activeCachedProfileNotice);
+  return () => {
+    cachedProfileNoticeListeners.delete(callback);
+  };
+}
+
+export function saveCachedUserProfile(profile: OnlineUserProfile): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    const payload = {
+      uid: profile.uid,
+      displayName: profile.displayName,
+      normalizedName: profile.normalizedName,
+      avatarUrl: sanitizeAvatarDataUrl(profile.avatarUrl),
+    };
+    window.localStorage.setItem(CACHED_ONLINE_PROFILE_KEY, JSON.stringify(payload));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function loadCachedUserProfile(expectedUid?: string | null): OnlineUserProfile | null {
+  if (typeof window === 'undefined' || !window.localStorage) return null;
+  try {
+    const raw = window.localStorage.getItem(CACHED_ONLINE_PROFILE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<OnlineUserProfile>;
+    if (
+      typeof parsed.uid !== 'string' ||
+      typeof parsed.displayName !== 'string' ||
+      typeof parsed.normalizedName !== 'string'
+    ) {
+      return null;
+    }
+    if (expectedUid && parsed.uid !== expectedUid) {
+      return null;
+    }
+    return {
+      uid: parsed.uid,
+      displayName: parsed.displayName,
+      normalizedName: parsed.normalizedName.trim().toLowerCase(),
+      isAnonymous: false,
+      avatarUrl: sanitizeAvatarDataUrl(parsed.avatarUrl),
+    };
+  } catch {
+    return null;
+  }
+}
+
+const verifiedFirestoreRegistrationUids = new Set<string>();
+
+async function ensureFirestoreRegistrationSynced(profile: OnlineUserProfile): Promise<void> {
+  const liveUid = auth.currentUser?.uid ?? null;
+  if (!liveUid || liveUid !== profile.uid) return;
+  if (verifiedFirestoreRegistrationUids.has(liveUid)) return;
+  verifiedFirestoreRegistrationUids.add(liveUid);
+
+  try {
+    const usernameRef = doc(db, 'usernames', profile.normalizedName);
+    const snap = await getDoc(usernameRef);
+    if (!snap.exists()) {
+      await claimUsernameTransaction(liveUid, profile.displayName, profile.avatarUrl);
+    }
+  } catch {
+    // Ignore transient offline/quota errors during background verification
+  }
+}
+
+function isQuotaOrUnavailableError(err: unknown): boolean {
+  const code =
+    typeof err === 'object' && err !== null && 'code' in err
+      ? String((err as { code?: unknown }).code).toLowerCase()
+      : '';
+  const msg =
+    err instanceof Error
+      ? err.message.toLowerCase()
+      : typeof err === 'string'
+      ? err.toLowerCase()
+      : '';
+  return (
+    code.includes('resource-exhausted') ||
+    code.includes('unavailable') ||
+    msg.includes('resource-exhausted') ||
+    msg.includes('quota exceeded') ||
+    msg.includes('unavailable') ||
+    msg.includes('client is offline')
+  );
+}
+
 export async function signOutOnlineAccount(): Promise<void> {
+  setCachedProfileNotice(null);
   await signOut(auth);
 }
 
-export async function fetchUserProfile(uid: string): Promise<OnlineUserProfile | null> {
+export async function fetchUserProfile(
+  uid: string,
+  options?: { forceRefresh?: boolean }
+): Promise<OnlineUserProfile | null> {
+  if (!options?.forceRefresh) {
+    const cached = loadCachedUserProfile(uid);
+    if (cached) {
+      setCachedProfileNotice(null);
+      void ensureFirestoreRegistrationSynced(cached);
+      return cached;
+    }
+  }
+
   const path = `users/${uid}`;
   try {
     const snap = await getDoc(doc(db, 'users', uid));
-    if (!snap.exists()) return null;
+    if (!snap.exists()) {
+      // If switching Firebase projects gave this browser a new Auth UID, migrate any cached local username
+      const anyCached = loadCachedUserProfile(null);
+      if (anyCached && anyCached.displayName) {
+        try {
+          const migrated = await claimUsernameTransaction(
+            uid,
+            anyCached.displayName,
+            anyCached.avatarUrl
+          );
+          verifiedFirestoreRegistrationUids.add(uid);
+          setCachedProfileNotice(null);
+          return migrated;
+        } catch {
+          // If username was taken by someone else, let the user pick a new username
+        }
+      }
+      setCachedProfileNotice(null);
+      return null;
+    }
     const data = snap.data();
     if (typeof data.displayName !== 'string' || typeof data.normalizedName !== 'string') {
       return null;
     }
-    return {
+    const profile: OnlineUserProfile = {
       uid,
       displayName: data.displayName,
-      normalizedName: data.normalizedName,
+      normalizedName: data.normalizedName.trim().toLowerCase(),
       isAnonymous: false,
       avatarUrl: sanitizeAvatarDataUrl(data.avatarUrl),
     };
+    saveCachedUserProfile(profile);
+    void ensureFirestoreRegistrationSynced(profile);
+    setCachedProfileNotice(null);
+    return profile;
   } catch (err) {
+    if (auth.currentUser && isQuotaOrUnavailableError(err)) {
+      const cached = loadCachedUserProfile(uid) ?? loadCachedUserProfile(null);
+      if (cached) {
+        const adapted: OnlineUserProfile = { ...cached, uid };
+        saveCachedUserProfile(adapted);
+        setCachedProfileNotice(CACHED_PROFILE_FALLBACK_NOTICE);
+        return adapted;
+      }
+      // Even if localStorage didn't have a prior record yet, if auth.currentUser has a valid displayName, keep session alive
+      const fallbackRawName = (auth.currentUser.displayName ?? '')
+        .replace(/[^a-zA-Z0-9_]/g, '')
+        .slice(0, 18);
+      if (fallbackRawName.length >= 3) {
+        const fallbackProfile: OnlineUserProfile = {
+          uid,
+          displayName: fallbackRawName,
+          normalizedName: fallbackRawName.toLowerCase(),
+          isAnonymous: false,
+          avatarUrl: sanitizeAvatarDataUrl(auth.currentUser.photoURL),
+        };
+        saveCachedUserProfile(fallbackProfile);
+        setCachedProfileNotice(CACHED_PROFILE_FALLBACK_NOTICE);
+        return fallbackProfile;
+      }
+    }
     handleFirestoreError(err, OperationType.GET, path);
   }
 }
@@ -135,6 +305,13 @@ export async function updateUserAvatar(
       avatarUrl: cleanAvatar,
       updatedAt: serverTimestamp(),
     });
+    const cached = loadCachedUserProfile(liveUid);
+    if (cached) {
+      saveCachedUserProfile({
+        ...cached,
+        avatarUrl: cleanAvatar,
+      });
+    }
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, path);
   }
@@ -278,6 +455,8 @@ export async function claimUsernameTransaction(
       };
     });
 
+    saveCachedUserProfile(claimed);
+    setCachedProfileNotice(null);
     return claimed;
   } catch (err) {
     if (err instanceof UsernameTakenError) {

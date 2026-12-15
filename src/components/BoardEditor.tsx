@@ -35,7 +35,15 @@ interface BoardEditorProps {
 }
 
 const STANDARD_TYPES: PieceType[] = ['k', 'q', 'r', 'b', 'n', 'p'];
-const ANIME_HEROES: AnimeHeroId[] = ['gojo', 'sukuna', 'saitama', 'dio'];
+const ANIME_HEROES: AnimeHeroId[] = [
+  'gojo',
+  'sukuna',
+  'saitama',
+  'dio',
+  'jotaro',
+  'king_crimson',
+  'levy_gotham',
+];
 
 interface PiecePaletteControlsProps {
   brush: EditorBrush;
@@ -142,7 +150,12 @@ export const PiecePaletteControls: React.FC<PiecePaletteControlsProps> = ({
                   onSelectBrush({
                     kind: 'piece',
                     color: paletteColor,
-                    type: heroId === 'dio' ? 'b' : 'q',
+                    type:
+                      heroId === 'levy_gotham'
+                        ? 'p'
+                        : heroId === 'dio' || heroId === 'jotaro'
+                        ? 'b'
+                        : 'q',
                     tier: 'anime',
                     heroId,
                   })
@@ -155,7 +168,12 @@ export const PiecePaletteControls: React.FC<PiecePaletteControlsProps> = ({
               >
                 <div className="h-9 w-9 shrink-0">
                   <ChessPieceSvg
-                    piece={{ type: 'q', color: paletteColor, tier: 'anime', heroId }}
+                    piece={{
+                      type: heroId === 'levy_gotham' ? 'p' : 'q',
+                      color: paletteColor,
+                      tier: 'anime',
+                      heroId,
+                    }}
                     skin={pieceSkin}
                   />
                 </div>

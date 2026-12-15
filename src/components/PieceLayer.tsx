@@ -12,6 +12,7 @@ export interface DyingPiece {
   delayedTurnSlash?: boolean;
   delayedPunch?: boolean;
   delayedRoadRoller?: boolean;
+  delayedAnnihilation?: boolean;
 }
 
 interface PieceLayerProps {
@@ -56,7 +57,8 @@ export const PieceLayer: React.FC<PieceLayerProps> = ({
     delayedSlash = false,
     delayedTurnSlash = false,
     delayedPunch = false,
-    delayedRoadRoller = false
+    delayedRoadRoller = false,
+    delayedAnnihilation = false
   ) => {
     const posOverride = !isDying ? piecePositionOverrides?.[piece.id] : undefined;
     const effectiveRow = posOverride ? posOverride.row : piece.row;
@@ -104,6 +106,8 @@ export const PieceLayer: React.FC<PieceLayerProps> = ({
         ? 'piece-punch-delayed'
         : delayedRoadRoller
         ? 'piece-roadroller-delayed'
+        : delayedAnnihilation
+        ? 'piece-annihilation-delayed'
         : 'piece-captured-fade'
       : '';
 
@@ -178,6 +182,7 @@ export const PieceLayer: React.FC<PieceLayerProps> = ({
     delayedTurnSlash?: boolean;
     delayedPunch?: boolean;
     delayedRoadRoller?: boolean;
+    delayedAnnihilation?: boolean;
   }> = [
     ...state.pieces.map((piece) => ({ piece, isDying: false })),
     ...dyingPieces
@@ -190,6 +195,7 @@ export const PieceLayer: React.FC<PieceLayerProps> = ({
         delayedTurnSlash: d.delayedTurnSlash,
         delayedPunch: d.delayedPunch,
         delayedRoadRoller: d.delayedRoadRoller,
+        delayedAnnihilation: d.delayedAnnihilation,
       })),
   ].sort((a, b) => a.piece.id.localeCompare(b.piece.id));
 
@@ -203,7 +209,8 @@ export const PieceLayer: React.FC<PieceLayerProps> = ({
           entry.delayedSlash,
           entry.delayedTurnSlash,
           entry.delayedPunch,
-          entry.delayedRoadRoller
+          entry.delayedRoadRoller,
+          entry.delayedAnnihilation
         )
       )}
     </div>

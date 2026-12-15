@@ -15,6 +15,7 @@ export interface CodexPreviewPiece {
   usedOnce?: Piece['usedOnce'];
   infinityBrokenTurns?: number;
   stunnedTurns?: number;
+  awakened?: boolean;
 }
 
 interface PieceCodexCardProps {
@@ -93,6 +94,7 @@ export const PieceCodexCard: React.FC<PieceCodexCardProps> = ({
               color: piece.color,
               tier: piece.tier,
               heroId: piece.heroId,
+              awakened: piece.awakened,
             }}
             skin={pieceSkin}
           />
@@ -180,6 +182,8 @@ export const PieceCodexCard: React.FC<PieceCodexCardProps> = ({
                 ? `CD ${cd}`
                 : skill.oncePerGame
                 ? 'READY · 1/Match'
+                : skill.cooldown === 0
+                ? 'NO CD'
                 : `CD ${skill.cooldown}`;
 
               const statusColor = isArmed
@@ -212,7 +216,11 @@ export const PieceCodexCard: React.FC<PieceCodexCardProps> = ({
                       {statusText}
                     </span>
                   </div>
-                  <p className="text-[11px] leading-relaxed text-[#b8b5b0]">{skill.description}</p>
+                  {skill.description.trim().length > 0 && (
+                    <p className="text-[11px] leading-relaxed text-[#b8b5b0]">
+                      {skill.description}
+                    </p>
+                  )}
                 </div>
               );
             })}

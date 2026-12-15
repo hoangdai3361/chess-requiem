@@ -154,6 +154,24 @@ const MODE_CARDS: Array<{
     desc: 'Gojo, Sukuna, Saitama, and DIO battle on both armies.',
     tag: 'Crossover',
   },
+  {
+    id: 'jotaro_vs_dio',
+    name: 'Jotaro vs DIO',
+    desc: 'Stardust showdown: Jotaro (Time Stop & Star Finger) vs DIO.',
+    tag: 'Anime',
+  },
+  {
+    id: 'king_crimson_lab',
+    name: 'Diavolo Prototype',
+    desc: 'Test Diavolo (Time Erase & Crimson Chop) vs DIO on a live board.',
+    tag: 'Prototype',
+  },
+  {
+    id: 'levy_gotham_lab',
+    name: 'Levy Gotham vs Stockfish',
+    desc: 'Start with Phase 1 Levy Gotham on e2—bait Stockfish into capturing him undefended.',
+    tag: 'Trap',
+  },
 ];
 
 const EXTRA_POOL: PieceType[] = ['q', 'r', 'b', 'n', 'p'];
@@ -649,6 +667,8 @@ export const SidePanel: React.FC<SidePanelProps> = ({
                   <span className="font-bold text-[#e7e5e2]">
                     {state.status === 'playing'
                       ? `${state.turn === 'w' ? 'White' : 'Black'} to move`
+                      : state.status === 'levy_annihilation'
+                      ? 'LEVY WON! (Annihilation)'
                       : state.winner === 'draw'
                       ? 'Match Drawn'
                       : `${state.winner === 'w' ? 'White' : 'Black'} Wins (${state.status.replace('_', ' ')})`}
@@ -1019,7 +1039,17 @@ export const SidePanel: React.FC<SidePanelProps> = ({
             {(codexSection === 'all' || codexSection === 'heroes') && (
               <section className="space-y-2.5">
                 <h3 className="text-sm font-extrabold text-amber-400">Anime Crossover Heroes</h3>
-                {(['gojo', 'sukuna', 'saitama', 'dio'] as AnimeHeroId[]).map((heroId) => {
+                {(
+                  [
+                    'gojo',
+                    'sukuna',
+                    'saitama',
+                    'dio',
+                    'jotaro',
+                    'king_crimson',
+                    'levy_gotham',
+                  ] as AnimeHeroId[]
+                ).map((heroId) => {
                   const meta = ANIME_HERO_META[heroId];
                   const skillIds =
                     heroId === 'gojo'
@@ -1028,6 +1058,12 @@ export const SidePanel: React.FC<SidePanelProps> = ({
                       ? (['cleave', 'malevolent_shrine'] as const)
                       : heroId === 'saitama'
                       ? (['serious_punch', 'serious_table_flip'] as const)
+                      : heroId === 'jotaro'
+                      ? (['za_warudo', 'star_finger'] as const)
+                      : heroId === 'king_crimson'
+                      ? (['time_erase', 'crimson_chop'] as const)
+                      : heroId === 'levy_gotham'
+                      ? (['laser_eye', 'annihilation'] as const)
                       : (['za_warudo', 'road_roller'] as const);
 
                   return (
@@ -1038,7 +1074,12 @@ export const SidePanel: React.FC<SidePanelProps> = ({
                       <div className="flex items-center gap-2.5">
                         <div className="h-11 w-11 shrink-0">
                           <ChessPieceSvg
-                            piece={{ type: 'q', color: 'w', tier: 'anime', heroId }}
+                            piece={{
+                              type: heroId === 'levy_gotham' ? 'p' : 'q',
+                              color: 'w',
+                              tier: 'anime',
+                              heroId,
+                            }}
                             skin={pieceSkin}
                           />
                         </div>
@@ -1060,10 +1101,10 @@ export const SidePanel: React.FC<SidePanelProps> = ({
                             <div key={sid} className="text-[11px] leading-relaxed text-[#b8b5b0]">
                               <span className="font-bold text-white">{sk.name}</span>{' '}
                               <span className="font-mono-tabular text-[10px] text-amber-300">
-                                (CD {sk.cooldown}
+                                ({sk.cooldown === 0 && !sk.oncePerGame ? 'No CD' : `CD ${sk.cooldown}`}
                                 {sk.oncePerGame ? ', 1/Match' : ''})
                               </span>
-                              : {sk.description}
+                              {sk.description.trim().length > 0 ? `: ${sk.description}` : null}
                             </div>
                           );
                         })}

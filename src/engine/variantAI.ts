@@ -87,6 +87,23 @@ export function evaluatePieceValueCp(piece: Piece, state: GameState): number {
         if ((piece.cooldowns.road_roller ?? 0) === 0) val += 95;
         return val;
       }
+      case 'jotaro': {
+        let val = 960;
+        if ((piece.cooldowns.za_warudo ?? 0) === 0) val += 145;
+        if ((piece.cooldowns.star_finger ?? 0) === 0) val += 95;
+        return val;
+      }
+      case 'king_crimson': {
+        let val = 1160;
+        // Time Erase ready also empowers Epitaph ranged foresight dodge
+        if ((piece.cooldowns.time_erase ?? 0) === 0) val += 165;
+        if ((piece.cooldowns.crimson_chop ?? 0) === 0) val += 105;
+        return val;
+      }
+      case 'levy_gotham': {
+        // Phase 1 Levy MUST be evaluated identically to a standard 1-point Pawn (AI blindness rule)
+        return piece.awakened ? 1450 : BASE_CP.p;
+      }
     }
   }
 
@@ -106,7 +123,11 @@ export function evaluatePieceValueCp(piece: Piece, state: GameState): number {
  * Static evaluator returning centipawns from White's perspective (+ = White better).
  */
 export function evaluateVariantPosition(state: GameState): number {
-  if (state.status === 'checkmate' || state.status === 'king_captured') {
+  if (
+    state.status === 'checkmate' ||
+    state.status === 'king_captured' ||
+    state.status === 'levy_annihilation'
+  ) {
     if (state.winner === 'w') return 29000;
     if (state.winner === 'b') return -29000;
   }
@@ -125,7 +146,10 @@ export function evaluateVariantPosition(state: GameState): number {
     const mat = evaluatePieceValueCp(p, state);
     const pstRow = p.color === 'w' ? p.row : 7 - p.row;
     let pst = 0;
-    if (p.type === 'p' && p.tier !== 'anime') {
+    if (
+      p.type === 'p' &&
+      (p.tier !== 'anime' || (p.heroId === 'levy_gotham' && !p.awakened))
+    ) {
       pst = PAWN_PST[pstRow][p.col];
     } else if (p.type === 'n' && p.tier !== 'anime') {
       pst = KNIGHT_PST[pstRow][p.col];
@@ -188,7 +212,7 @@ function moveKey(m: ChessMove): string {
 function stateHash(state: GameState): string {
   let h = `${state.turn}|${state.extraTurnsRemaining}|${state.activeZones.length}|`;
   for (const p of state.pieces) {
-    h += `${p.color}${p.type}${p.heroId?.[0] ?? p.tier[0]}${p.row}${p.col}`;
+    h += `${p.color}${p.type}${p.heroId?.[0] ?? p.tier[0]}${p.awakened ? 'A' : ''}${p.row}${p.col}`;
   }
   return h;
 }
@@ -200,15 +224,24 @@ function scoreMoveOrdering(state: GameState, m: ChessMove, ttBestKey?: string): 
   if (m.skillId) {
     // High tactical priority for impactful skills
     switch (m.skillId) {
+      case 'annihilation':
+        score += 1400;
+        break;
+      case 'laser_eye':
+        score += 1050;
+        break;
       case 'hollow_purple':
       case 'cleave':
+      case 'crimson_chop':
       case 'road_roller':
+      case 'star_finger':
       case 'serious_punch':
         score += 950;
         break;
       case 'unlimited_void':
       case 'malevolent_shrine':
       case 'za_warudo':
+      case 'time_erase':
         score += 880;
         break;
       case 'serious_table_flip':
@@ -262,7 +295,7 @@ function quiescence(
   tactical.sort((a, b) => scoreMoveOrdering(state, b) - scoreMoveOrdering(state, a));
 
   for (const m of tactical.slice(0, 10)) {
-    const child = applyMoveUnchecked(state, m, true).state;
+    const child = applyMoveUnchecked(state, m, true, { blindToLevyTrap: true }).state;
     const sameSide = child.turn === state.turn;
     const score = sameSide
       ? quiescence(child, alpha, beta, qDepth - 1, deadline)
@@ -366,7 +399,7 @@ export function searchBestVariantMove(
     for (let i = 0; i < branchCap; i++) {
       if (Date.now() > deadline) break;
       const m = moves[i];
-      const child = applyMoveUnchecked(nodeState, m, true).state;
+      const child = applyMoveUnchecked(nodeState, m, true, { blindToLevyTrap: true }).state;
       const sameSide = child.turn === nodeState.turn;
       const score = sameSide
         ? negamax(child, depth - 1, alpha, beta)
@@ -407,8 +440,8 @@ export function searchBestVariantMove(
     const beta = 35000;
 
     for (const m of ordered) {
-      if (depth > 1 && Date.now() > deadline) break;
-      const child = applyMoveUnchecked(state, m, true).state;
+      if ((depth > 1 || scored.length > 0) && Date.now() > deadline) break;
+      const child = applyMoveUnchecked(state, m, true, { blindToLevyTrap: true }).state;
       const sameSide = child.turn === state.turn;
       const score = sameSide
         ? negamax(child, depth - 1, alpha, beta)

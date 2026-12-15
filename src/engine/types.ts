@@ -4,7 +4,14 @@ export type PieceType = 'p' | 'n' | 'b' | 'r' | 'q' | 'k';
 
 export type PieceTier = 'standard' | 'buffed' | 'requiem' | 'anime';
 
-export type AnimeHeroId = 'gojo' | 'sukuna' | 'saitama' | 'dio';
+export type AnimeHeroId =
+  | 'gojo'
+  | 'sukuna'
+  | 'saitama'
+  | 'dio'
+  | 'jotaro'
+  | 'king_crimson'
+  | 'levy_gotham';
 
 export type SkillId =
   | 'shield_bash'
@@ -17,7 +24,12 @@ export type SkillId =
   | 'serious_punch'
   | 'serious_table_flip'
   | 'za_warudo'
-  | 'road_roller';
+  | 'road_roller'
+  | 'star_finger'
+  | 'time_erase'
+  | 'crimson_chop'
+  | 'laser_eye'
+  | 'annihilation';
 
 export type GameModeId =
   | 'classic'
@@ -28,6 +40,9 @@ export type GameModeId =
   | 'requiem_chaos'
   | 'gojo_vs_sukuna'
   | 'anime_squad'
+  | 'king_crimson_lab'
+  | 'jotaro_vs_dio'
+  | 'levy_gotham_lab'
   | 'custom';
 
 export type BoardSkinId =
@@ -61,6 +76,7 @@ export interface Piece {
   usedOnce: Partial<Record<SkillId, boolean>>;
   infinityBrokenTurns?: number;
   stunnedTurns?: number;
+  awakened?: boolean; // Levy Gotham Phase 2 state (true = Awakened / Creepy)
 }
 
 export interface ActiveZone {
@@ -89,11 +105,21 @@ export interface GameState {
   halfmoveClock: number;
   fullmoveNumber: number;
   activeZones: ActiveZone[];
-  extraTurnsRemaining: number; // Used by DIO's ZA WARUDO! and Gojo's Unlimited Void
+  extraTurnsRemaining: number; // Used by DIO's ZA WARUDO!, Gojo's Unlimited Void, and King Crimson's Time Erase
   timeStopOwner: Color | null;
-  timeStopSource?: 'za_warudo' | 'unlimited_void' | null;
+  timeStopSource?: 'za_warudo' | 'unlimited_void' | 'time_erase' | null;
   positionCounts: Record<string, number>;
-  status: 'playing' | 'checkmate' | 'stalemate' | 'draw_repetition' | 'draw_fifty' | 'draw_agreement' | 'resigned' | 'timeout' | 'king_captured';
+  status:
+    | 'playing'
+    | 'checkmate'
+    | 'stalemate'
+    | 'draw_repetition'
+    | 'draw_fifty'
+    | 'draw_agreement'
+    | 'resigned'
+    | 'timeout'
+    | 'king_captured'
+    | 'levy_annihilation';
   winner: Color | 'draw' | null;
   inCheck: Color | null;
   lastMove?: {
@@ -128,7 +154,16 @@ export interface SkillDefinition {
   shortName: string;
   cooldown: number;
   oncePerGame?: boolean;
-  targeting: 'instant' | 'direction_8' | 'direction_4' | 'enemy_within_2' | 'area_3x3' | 'area_2x2' | 'friendly_non_king' | 'adjacent_enemy_push';
+  targeting:
+    | 'instant'
+    | 'direction_8'
+    | 'direction_4'
+    | 'enemy_within_2'
+    | 'area_3x3'
+    | 'area_2x2'
+    | 'friendly_non_king'
+    | 'adjacent_enemy_push'
+    | 'any_square';
   description: string;
   accentColor: string;
 }
@@ -232,6 +267,14 @@ export interface VfxOverlay {
     | 'dio_capture'
     | 'za_warudo'
     | 'road_roller'
+    | 'star_finger'
+    | 'king_crimson_move'
+    | 'king_crimson_capture'
+    | 'time_erase'
+    | 'crimson_chop'
+    | 'levy_awakening'
+    | 'laser_eye'
+    | 'annihilation'
     | 'return_to_zero'
     | 'shockwave'
     | 'shield_bash'

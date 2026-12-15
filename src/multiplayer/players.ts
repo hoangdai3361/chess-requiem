@@ -3,6 +3,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocs,
   limit,
   onSnapshot,
   orderBy,
@@ -17,6 +18,9 @@ import { auth, db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { sanitizeAvatarDataUrl } from '../utils/storage';
 import { resolveLiveActorUid, validateUsername } from './modes';
 import { OnlineUserProfile } from './types';
+
+export const PUBLIC_PLAYERS_QUERY_LIMIT = 100;
+export const DIRECTORY_CACHE_TTL_MS = 120_000;
 
 export interface PublicPlayerEntry {
   uid: string;
@@ -60,6 +64,25 @@ export type SendFriendRequestResult = {
   targetDisplayName: string;
   targetUid: string;
 };
+
+let publicPlayersCache: {
+  data: PublicPlayerEntry[];
+  fetchedAtMs: number;
+} | null = null;
+let publicPlayersInFlight: Promise<PublicPlayerEntry[]> | null = null;
+const publicPlayersSubscribers = new Set<(players: PublicPlayerEntry[]) => void>();
+
+const friendsCacheByUid = new Map<
+  string,
+  { data: FriendEntry[]; fetchedAtMs: number }
+>();
+const friendsInFlightByUid = new Map<string, Promise<FriendEntry[]>>();
+const friendsSubscribersByUid = new Map<
+  string,
+  Set<(friends: FriendEntry[]) => void>
+>();
+
+let lastSyncedPublicProfileKey: string | null = null;
 
 export function makeFriendRequestId(uidA: string, uidB: string): string {
   return [uidA, uidB].sort().join('__');
@@ -108,6 +131,7 @@ function parseFriendRequestDoc(
 /**
  * Publishes or updates the signed-in user's public-safe player directory entry
  * (`/public_players/{uid}`) with username and aggregate W/L/D stats (zero PII).
+ * Deduplicates identical payloads in memory to avoid redundant Firestore writes.
  */
 export async function syncPublicPlayerProfile(
   profile: OnlineUserProfile,
@@ -120,39 +144,71 @@ export async function syncPublicPlayerProfile(
   const wins = Math.max(0, Math.min(100000, Math.floor(stats.wins)));
   const losses = Math.max(0, Math.min(100000, Math.floor(stats.losses)));
   const draws = Math.max(0, Math.min(100000, Math.floor(stats.draws)));
+  const cleanAvatar = sanitizeAvatarDataUrl(profile.avatarUrl);
+
+  const signature = JSON.stringify({
+    uid: liveUid,
+    displayName: profile.displayName,
+    normalizedName: profile.normalizedName,
+    avatarUrl: cleanAvatar,
+    gamesPlayed,
+    wins,
+    losses,
+    draws,
+  });
+  if (lastSyncedPublicProfileKey === signature) {
+    return;
+  }
 
   try {
-    await setDoc(ref, {
-      uid: liveUid,
-      displayName: profile.displayName,
-      normalizedName: profile.normalizedName,
-      avatarUrl: sanitizeAvatarDataUrl(profile.avatarUrl),
-      gamesPlayed,
-      wins,
-      losses,
-      draws,
-      updatedAt: serverTimestamp(),
-    });
+    await setDoc(
+      ref,
+      {
+        uid: liveUid,
+        displayName: profile.displayName,
+        normalizedName: profile.normalizedName,
+        avatarUrl: cleanAvatar,
+        gamesPlayed,
+        wins,
+        losses,
+        draws,
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+    lastSyncedPublicProfileKey = signature;
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);
   }
 }
 
 /**
- * Subscribes to the Chess Players public directory (bounded to 50 most recently active players).
+ * Fetches `public_players` via a one-time `getDocs` query capped at `limit(30)`
+ * and caches the result in memory with a 60-second TTL.
  */
-export function subscribePublicPlayers(
-  onUpdate: (players: PublicPlayerEntry[]) => void,
-  onError?: (err: Error) => void
-): () => void {
+export async function fetchPublicPlayersCached(
+  forceRefresh = false
+): Promise<PublicPlayerEntry[]> {
+  const now = Date.now();
+  if (
+    !forceRefresh &&
+    publicPlayersCache &&
+    now - publicPlayersCache.fetchedAtMs < DIRECTORY_CACHE_TTL_MS
+  ) {
+    return publicPlayersCache.data;
+  }
+  if (publicPlayersInFlight) {
+    return publicPlayersInFlight;
+  }
+
   const q = query(
     collection(db, 'public_players'),
     orderBy('updatedAt', 'desc'),
-    limit(50)
+    limit(PUBLIC_PLAYERS_QUERY_LIMIT)
   );
-  return onSnapshot(
-    q,
-    (snap) => {
+
+  publicPlayersInFlight = getDocs(q)
+    .then((snap) => {
       const list: PublicPlayerEntry[] = [];
       snap.forEach((docSnap) => {
         const d = docSnap.data();
@@ -170,30 +226,46 @@ export function subscribePublicPlayers(
           draws: typeof d.draws === 'number' ? d.draws : 0,
         });
       });
-      onUpdate(list);
-    },
-    (err) => {
-      onError?.(err);
-    }
-  );
+      publicPlayersCache = {
+        data: list,
+        fetchedAtMs: Date.now(),
+      };
+      publicPlayersSubscribers.forEach((cb) => cb(list));
+      return list;
+    })
+    .finally(() => {
+      publicPlayersInFlight = null;
+    });
+
+  return publicPlayersInFlight;
 }
 
 /**
- * Subscribes to the signed-in user's private Friends list (`/users/{uid}/friends`).
+ * Fetches `/users/{myUid}/friends` via a one-time `getDocs` query and caches
+ * the result in memory with a 60-second TTL.
  */
-export function subscribeFriends(
+export async function fetchFriendsCached(
   myUid: string,
-  onUpdate: (friends: FriendEntry[]) => void,
-  onError?: (err: Error) => void
-): () => void {
+  forceRefresh = false
+): Promise<FriendEntry[]> {
+  const now = Date.now();
+  const cached = friendsCacheByUid.get(myUid);
+  if (!forceRefresh && cached && now - cached.fetchedAtMs < DIRECTORY_CACHE_TTL_MS) {
+    return cached.data;
+  }
+  const inFlight = friendsInFlightByUid.get(myUid);
+  if (inFlight) {
+    return inFlight;
+  }
+
   const q = query(
     collection(db, 'users', myUid, 'friends'),
     orderBy('addedAt', 'desc'),
     limit(100)
   );
-  return onSnapshot(
-    q,
-    (snap) => {
+
+  const req = getDocs(q)
+    .then((snap) => {
       const list: FriendEntry[] = [];
       snap.forEach((docSnap) => {
         const d = docSnap.data();
@@ -211,12 +283,96 @@ export function subscribeFriends(
           addedAtMs,
         });
       });
-      onUpdate(list);
-    },
-    (err) => {
-      onError?.(err);
+      friendsCacheByUid.set(myUid, {
+        data: list,
+        fetchedAtMs: Date.now(),
+      });
+      const subs = friendsSubscribersByUid.get(myUid);
+      subs?.forEach((cb) => cb(list));
+      return list;
+    })
+    .finally(() => {
+      friendsInFlightByUid.delete(myUid);
+    });
+
+  friendsInFlightByUid.set(myUid, req);
+  return req;
+}
+
+/**
+ * Refreshes both `public_players` and `friends` caches and notifies all active subscribers.
+ * Pass `force = true` when the user clicks the Refresh button or adds/removes a friend;
+ * pass `force = false` on tab switches so the 60-second TTL cache is respected.
+ */
+export async function refreshPlayersDirectory(
+  myUid?: string | null,
+  force = true
+): Promise<void> {
+  const tasks: Promise<unknown>[] = [fetchPublicPlayersCached(force)];
+  if (myUid) {
+    tasks.push(fetchFriendsCached(myUid, force));
+  }
+  await Promise.all(tasks);
+}
+
+/**
+ * Registers a subscriber for the Chess Players public directory using the 60-second cached
+ * one-time `getDocs` query capped at `limit(30)` instead of a real-time `onSnapshot` listener.
+ */
+export function subscribePublicPlayers(
+  onUpdate: (players: PublicPlayerEntry[]) => void,
+  onError?: (err: Error) => void
+): () => void {
+  publicPlayersSubscribers.add(onUpdate);
+  if (
+    publicPlayersCache &&
+    Date.now() - publicPlayersCache.fetchedAtMs < DIRECTORY_CACHE_TTL_MS
+  ) {
+    onUpdate(publicPlayersCache.data);
+  } else {
+    fetchPublicPlayersCached(false).catch((err) => {
+      onError?.(err instanceof Error ? err : new Error(String(err)));
+    });
+  }
+  return () => {
+    publicPlayersSubscribers.delete(onUpdate);
+  };
+}
+
+/**
+ * Registers a subscriber for the signed-in user's Friends list using the 60-second cached
+ * one-time `getDocs` query instead of a continuous `onSnapshot` listener.
+ */
+export function subscribeFriends(
+  myUid: string,
+  onUpdate: (friends: FriendEntry[]) => void,
+  onError?: (err: Error) => void
+): () => void {
+  let subs = friendsSubscribersByUid.get(myUid);
+  if (!subs) {
+    subs = new Set();
+    friendsSubscribersByUid.set(myUid, subs);
+  }
+  subs.add(onUpdate);
+
+  const cached = friendsCacheByUid.get(myUid);
+  if (cached && Date.now() - cached.fetchedAtMs < DIRECTORY_CACHE_TTL_MS) {
+    onUpdate(cached.data);
+  } else {
+    fetchFriendsCached(myUid, false).catch((err) => {
+      onError?.(err instanceof Error ? err : new Error(String(err)));
+    });
+  }
+
+  return () => {
+    const setForUid = friendsSubscribersByUid.get(myUid);
+    if (setForUid) {
+      setForUid.delete(onUpdate);
+      if (setForUid.size === 0) {
+        friendsSubscribersByUid.delete(myUid);
+      }
     }
-  );
+  };
 }
 
 /**
@@ -317,6 +473,7 @@ export async function addFriendByProfile(
       normalizedName: target.normalizedName.toLowerCase(),
       addedAt: serverTimestamp(),
     });
+    await fetchFriendsCached(liveUid, true).catch(() => {});
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);
   }
@@ -410,15 +567,31 @@ export async function sendFriendRequestByUsername(
     throw new Error(check.error || 'Enter a valid username (3–18 letters, numbers, or _).');
   }
 
+  let targetUid = '';
+  let targetDisplayName = check.trimmed;
+
   const snap = await getDoc(doc(db, 'usernames', check.normalized));
-  if (!snap.exists()) {
-    throw new Error(`No player named "${check.trimmed}" was found.`);
+  if (snap.exists()) {
+    const data = snap.data();
+    targetUid = typeof data.uid === 'string' ? data.uid : '';
+    targetDisplayName = typeof data.displayName === 'string' ? data.displayName : check.trimmed;
+  } else {
+    const pubSnap = await getDocs(
+      query(
+        collection(db, 'public_players'),
+        where('normalizedName', '==', check.normalized),
+        limit(1)
+      )
+    );
+    if (!pubSnap.empty) {
+      const d = pubSnap.docs[0].data();
+      targetUid = typeof d.uid === 'string' ? d.uid : pubSnap.docs[0].id;
+      targetDisplayName = typeof d.displayName === 'string' ? d.displayName : check.trimmed;
+    }
   }
-  const data = snap.data();
-  const targetUid = typeof data.uid === 'string' ? data.uid : '';
-  const targetDisplayName = typeof data.displayName === 'string' ? data.displayName : check.trimmed;
+
   if (!targetUid) {
-    throw new Error('Player profile is incomplete.');
+    throw new Error(`No player named "${check.trimmed}" was found.`);
   }
   if (targetUid === myProfile.uid) {
     throw new Error('You cannot add yourself as a friend.');
@@ -481,6 +654,7 @@ export async function removeFriend(myUid: string, friendUid: string): Promise<vo
   const path = `users/${liveUid}/friends/${friendUid}`;
   try {
     await deleteDoc(doc(db, 'users', liveUid, 'friends', friendUid));
+    await fetchFriendsCached(liveUid, true).catch(() => {});
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, path);
   }

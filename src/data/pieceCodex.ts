@@ -20,6 +20,9 @@ export const ANIME_HERO_SKILL_IDS: Record<AnimeHeroId, SkillId[]> = {
   sukuna: ['cleave', 'malevolent_shrine'],
   saitama: ['serious_punch', 'serious_table_flip'],
   dio: ['za_warudo', 'road_roller'],
+  jotaro: ['za_warudo', 'star_finger'],
+  king_crimson: ['time_erase', 'crimson_chop'],
+  levy_gotham: ['laser_eye', 'annihilation'],
 };
 
 export const REQUIEM_CODEX: Record<PieceType, PieceCodexEntry> = {
@@ -152,9 +155,25 @@ export function getPieceCodexEntry(piece: {
   tier: PieceTier;
   type: PieceType;
   heroId?: AnimeHeroId;
+  awakened?: boolean;
 }): PieceCodexEntry | null {
   if (piece.tier === 'anime' && piece.heroId) {
     const meta = ANIME_HERO_META[piece.heroId];
+    if (piece.heroId === 'levy_gotham') {
+      const isAwakened = Boolean(piece.awakened);
+      return {
+        name: isAwakened ? 'Levy Gotham (Awakened)' : meta.name,
+        subtitle: isAwakened ? 'Phase 2 · Unhinged Blunder Punisher' : meta.title,
+        tierLabel: isAwakened ? 'Awakened Phase 2' : 'Special Hero',
+        accentColor: isAwakened ? '#dc2626' : meta.ringColor,
+        movementSummary: isAwakened
+          ? 'Unrestricted teleport to ANY empty square on the board.'
+          : 'Phase 1: Moves & captures identically to a standard Pawn.',
+        passiveName: meta.passiveName,
+        passiveDesc: meta.passiveDesc,
+        skillIds: isAwakened ? ANIME_HERO_SKILL_IDS.levy_gotham : [],
+      };
+    }
     return {
       name: meta.name,
       subtitle: meta.title,

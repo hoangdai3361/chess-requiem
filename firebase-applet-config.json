@@ -1,12 +1,12 @@
 {
-  "projectId": "key-trees-z2ts5",
-  "appId": "1:640583702422:web:710b907f9de19bf98f2fb7",
-  "apiKey": "AIzaSyCV3w79Tuj0Ho63UuV56UT8C2qcEPzSQrY",
-  "authDomain": "key-trees-z2ts5.firebaseapp.com",
+  "projectId": "chess-requiem",
+  "appId": "1:1097564669458:web:2cfa217ae6a2835f86facb",
+  "apiKey": "AIzaSyCqIV93EqkwPICYYmD4XQ5kAKOAd8gWjgw",
+  "authDomain": "chess-requiem.firebaseapp.com",
   "firestoreDatabaseId": "ai-studio-chessrequiem-a4c92fc7-0c97-4a85-86a5-64ec8779bffa",
-  "storageBucket": "key-trees-z2ts5.firebasestorage.app",
-  "messagingSenderId": "640583702422",
-  "measurementId": "",
-  "oAuthClientId": "640583702422-07tm3t3c307a794cp9kn5f53084culgs.apps.googleusercontent.com",
+  "storageBucket": "chess-requiem.firebasestorage.app",
+  "messagingSenderId": "1097564669458",
+  "measurementId": "G-HVLM9QF7JM",
+  "oAuthClientId": "1097564669458-fvm5h8dk4tbo6c5b8ltiij2oajg21aj2.apps.googleusercontent.com",
   "recaptchaSiteKey": ""
 }

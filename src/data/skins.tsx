@@ -169,6 +169,36 @@ export const ANIME_HERO_META: Record<
     passiveName: 'Vampiric Ambition',
     passiveDesc: 'Capturing a piece reduces DIO’s active skill cooldowns by 1 turn.',
   },
+  jotaro: {
+    name: 'Jotaro Kujo',
+    title: 'Star Platinum · The World',
+    ringColor: '#a855f7',
+    bgFrom: '#1e1038',
+    bgTo: '#4c1d95',
+    movementSummary: 'Bishop + Knight',
+    passiveName: 'Star Platinum Precision',
+    passiveDesc: 'Capturing a piece reduces Jotaro’s active skill cooldowns by 1 turn.',
+  },
+  king_crimson: {
+    name: 'Diavolo',
+    title: 'King Crimson · Boss of Passione (Prototype)',
+    ringColor: '#e11d48',
+    bgFrom: '#4c0519',
+    bgTo: '#9f1239',
+    movementSummary: '2-tile Queen + Knight ambush leaps (phases through blockers during Time Erase)',
+    passiveName: 'Epitaph (Foresight)',
+    passiveDesc: 'While Time Erase is off cooldown, enemy non-King/non-Anime attacks from 2+ squares away fail to capture Diavolo.',
+  },
+  levy_gotham: {
+    name: 'Levy Gotham',
+    title: 'GothamChess · The Blunder Trap',
+    ringColor: '#dc2626',
+    bgFrom: '#451212',
+    bgTo: '#991b1b',
+    movementSummary: 'Phase 1: Standard Pawn · Phase 2 (Awakened): Any empty square on the board',
+    passiveName: 'Blunder Counter-Laser',
+    passiveDesc: 'If an enemy tries to capture an undefended Phase 1 Levy, he rejects the capture, disintegrates the attacker with a counter-laser, and awakens into Phase 2.',
+  },
 };
 
 function getSkinPalette(skin: PieceSkinId, color: Color) {
@@ -229,39 +259,83 @@ function getSkinPalette(skin: PieceSkinId, color: Color) {
 export const AnimeHeroSvg: React.FC<{
   heroId: AnimeHeroId;
   color: Color;
+  awakened?: boolean;
   sizeClass?: string;
-}> = ({ heroId, color, sizeClass = 'w-full h-full' }) => {
+}> = ({ heroId, color, awakened = false, sizeClass = 'w-full h-full' }) => {
   const meta = ANIME_HERO_META[heroId];
-  const sideBorder = color === 'w' ? '#f8fafc' : '#18181b';
+  const isLevyAwakened = heroId === 'levy_gotham' && awakened;
+  const sideBorder = isLevyAwakened ? '#ef4444' : color === 'w' ? '#f8fafc' : '#18181b';
   const sideBadgeBg = color === 'w' ? '#f8fafc' : '#18181b';
   const sideBadgeText = color === 'w' ? '#111827' : '#f8fafc';
+  const bgFrom = isLevyAwakened ? '#090204' : meta.bgFrom;
+  const bgTo = isLevyAwakened ? '#450a0a' : meta.bgTo;
+  const ringStroke = isLevyAwakened ? '#ef4444' : heroId === 'levy_gotham' ? '#f59e0b' : meta.ringColor;
+  const gradId = `anime-bg-${heroId}-${color}-${awakened ? 'p2' : 'p1'}`;
 
   return (
-    <svg viewBox="1.5 1.5 61 61" className={sizeClass} aria-hidden="true">
+    <svg
+      viewBox="1.5 1.5 61 61"
+      className={sizeClass}
+      data-levy-phase={heroId === 'levy_gotham' ? (awakened ? '2' : '1') : undefined}
+      aria-hidden="true"
+    >
       <defs>
-        <radialGradient id={`anime-bg-${heroId}-${color}`} cx="50%" cy="40%" r="60%">
-          <stop offset="0%" stopColor={meta.bgTo} />
-          <stop offset="100%" stopColor={meta.bgFrom} />
+        <radialGradient id={gradId} cx="50%" cy="40%" r="60%">
+          <stop offset="0%" stopColor={bgTo} />
+          <stop offset="100%" stopColor={bgFrom} />
         </radialGradient>
       </defs>
 
+      {/* Awakened Levy dark crimson shadow wisps */}
+      {isLevyAwakened && (
+        <g opacity="0.88">
+          <circle cx="32" cy="32" r="30.2" fill="rgba(127, 29, 29, 0.38)" />
+          <path
+            d="M8 25 Q4 15 14 10 Q11 20 15 24 Z M56 25 Q60 15 50 10 Q53 20 49 24 Z M10 46 Q6 54 18 57 Q15 49 18 46 Z M54 46 Q58 54 46 57 Q49 49 46 46 Z"
+            fill="#991b1b"
+            opacity="0.72"
+          />
+        </g>
+      )}
+
       {/* Outer stylized aura ring */}
+      {isLevyAwakened && (
+        <circle
+          cx="32"
+          cy="32"
+          r="29.6"
+          fill="none"
+          stroke="#dc2626"
+          strokeWidth="5.2"
+          opacity="0.32"
+        />
+      )}
       <circle
         cx="32"
         cy="32"
         r="29"
         fill="none"
-        stroke={meta.ringColor}
-        strokeWidth="2.5"
-        strokeDasharray={heroId === 'dio' ? '6 3' : heroId === 'gojo' ? '14 3' : undefined}
-        opacity="0.92"
+        stroke={ringStroke}
+        strokeWidth={isLevyAwakened ? '3' : '2.5'}
+        strokeDasharray={
+          heroId === 'dio' || heroId === 'jotaro'
+            ? '6 3'
+            : heroId === 'gojo'
+            ? '14 3'
+            : heroId === 'king_crimson'
+            ? '10 3 3 3'
+            : isLevyAwakened
+            ? '8 2 2 2'
+            : undefined
+        }
+        opacity="0.95"
       />
       {/* Main medallion */}
       <circle
         cx="32"
         cy="32"
         r="25"
-        fill={`url(#anime-bg-${heroId}-${color})`}
+        fill={`url(#${gradId})`}
         stroke={sideBorder}
         strokeWidth="2.8"
       />
@@ -369,6 +443,228 @@ export const AnimeHeroSvg: React.FC<{
           <path d="M27 41.5 Q32 44.5 37 41" fill="none" stroke="#78350f" strokeWidth="1.6" strokeLinecap="round" />
           {/* Yellow jacket collar */}
           <path d="M19 47 L32 54 L45 47 L47 54 L17 54 Z" fill="#eab308" stroke="#18181b" strokeWidth="1.1" />
+        </g>
+      )}
+
+      {heroId === 'jotaro' && (
+        <g>
+          {/* Star Platinum Violet Aura Sparks */}
+          <path d="M12 29 L15 24 L17 29 L15 32 Z" fill="#c084fc" opacity="0.85" />
+          <path d="M47 26 L50 21 L52 26 L50 29 Z" fill="#fde047" opacity="0.85" />
+          {/* Dark Gakuran High Collar & Gold Chain */}
+          <path d="M15 55 L19 44 L32 51 L45 44 L49 55 Z" fill="#18181b" stroke="#6b21a8" strokeWidth="1.2" />
+          <path d="M23 47 Q27 52 32 51.5 Q37 52 41 47" fill="none" stroke="#facc15" strokeWidth="2.1" strokeDasharray="3 1.4" strokeLinecap="round" />
+          {/* Sharp Jaw & Face */}
+          <path d="M22 28 L42 28 L40.5 41 Q32 48.5 23.5 41 Z" fill="#fde6d2" stroke="#18181b" strokeWidth="1.1" />
+          {/* Iconic Stardust Crusader Cap Blending into Dark Hair */}
+          <path d="M17 26 Q18 13 33 13 Q46 13 47 24 L49 27 L15 27 Z" fill="#111827" stroke="#312e81" strokeWidth="1.2" />
+          {/* Torn Cap Hair Spikes at Back/Right */}
+          <path d="M42 15 L48 18 L44 21 L49 24 L43 26 Z" fill="#09090b" />
+          {/* Cap Visor Brim */}
+          <path d="M13 26.5 Q28 22.5 47 26.5 L44 29.5 Q28 26.8 16 29.5 Z" fill="#09090b" stroke="#a855f7" strokeWidth="0.9" />
+          {/* Gold Palm Emblem & Hat Pin */}
+          <circle cx="29.5" cy="20.2" r="2.6" fill="#facc15" stroke="#854d0e" strokeWidth="0.8" />
+          <rect x="34.5" y="18.6" width="5.2" height="3.2" rx="0.8" fill="#fde047" stroke="#854d0e" strokeWidth="0.7" />
+          {/* Intense Shadowed Eyes (Star Platinum Teal-Cyan Glint) */}
+          <path d="M23.5 31.8 L30 33.2 L24.5 34.4 Z" fill="#0f172a" />
+          <path d="M40.5 31.8 L34 33.2 L39.5 34.4 Z" fill="#0f172a" />
+          <circle cx="27" cy="33.2" r="1.45" fill="#38bdf8" />
+          <circle cx="37" cy="33.2" r="1.45" fill="#38bdf8" />
+          {/* Stoic Brow & Determined Expression */}
+          <line x1="28.2" y1="40.5" x2="35.8" y2="40.2" stroke="#573928" strokeWidth="1.5" strokeLinecap="round" />
+        </g>
+      )}
+
+      {heroId === 'king_crimson' && (
+        <g>
+          {/* Crimson Stand Shoulders */}
+          <path
+            d="M14 55 Q19 44 32 45 Q45 44 50 55 Z"
+            fill="#be123c"
+            stroke="#4c0519"
+            strokeWidth="1.2"
+          />
+          {/* White Diamond Lattice Stripes on Shoulders */}
+          <path d="M21 54 L27 46 M37 46 L43 54" stroke="#f8fafc" strokeWidth="1.8" opacity="0.9" />
+          {/* Iconic Angular Crimson Head */}
+          <path
+            d="M20 21 Q20 12 32 11 Q44 12 44 21 L43 39 Q41 48 32 50 Q23 48 21 39 Z"
+            fill="#e11d48"
+            stroke="#4c0519"
+            strokeWidth="1.3"
+          />
+          {/* White Diamond Grid Pattern */}
+          <path
+            d="M21 24 L32 16 L43 24 M21 34 L32 25 L43 34 M24 44 L32 37 L40 44"
+            fill="none"
+            stroke="#f8fafc"
+            strokeWidth="1.7"
+            strokeLinejoin="round"
+            opacity="0.92"
+          />
+          <path
+            d="M27 14 L23 26 L27 38 M37 14 L41 26 L37 38"
+            fill="none"
+            stroke="#f8fafc"
+            strokeWidth="1.2"
+            opacity="0.72"
+          />
+          {/* Epitaph (Forehead Second Face) */}
+          <ellipse cx="32" cy="19.2" rx="5.2" ry="3.8" fill="#fb7185" stroke="#881337" strokeWidth="1" />
+          <circle cx="30" cy="18.6" r="1.05" fill="#bef264" />
+          <circle cx="34" cy="18.6" r="1.05" fill="#bef264" />
+          <path d="M29.5 21.3 Q32 20.1 34.5 21.3" fill="none" stroke="#4c0519" strokeWidth="1" strokeLinecap="round" />
+          {/* Fierce Main Stand Eyes (Glowing Lime-Emerald) */}
+          <path d="M22.5 28.5 L29.5 31.2 L24.2 32.8 Z" fill="#09090b" />
+          <path d="M41.5 28.5 L34.5 31.2 L39.8 32.8 Z" fill="#09090b" />
+          <circle cx="26.4" cy="31" r="1.45" fill="#4ade80" />
+          <circle cx="37.6" cy="31" r="1.45" fill="#4ade80" />
+          {/* Clenched Teeth Grimace */}
+          <rect x="26.2" y="39.2" width="11.6" height="4.4" rx="1.2" fill="#ffffff" stroke="#4c0519" strokeWidth="1" />
+          <line x1="29.1" y1="39.2" x2="29.1" y2="43.6" stroke="#4c0519" strokeWidth="0.8" />
+          <line x1="32" y1="39.2" x2="32" y2="43.6" stroke="#4c0519" strokeWidth="0.8" />
+          <line x1="34.9" y1="39.2" x2="34.9" y2="43.6" stroke="#4c0519" strokeWidth="0.8" />
+          <line x1="26.2" y1="41.4" x2="37.8" y2="41.4" stroke="#4c0519" strokeWidth="0.7" />
+        </g>
+      )}
+
+      {heroId === 'levy_gotham' && !awakened && (
+        <g>
+          {/* Warm soft halo light behind Levy (Phase 1: Normal / Smiling) */}
+          <circle cx="32" cy="30" r="19" fill="#f59e0b" opacity="0.14" />
+          {/* Dark Red Hoodie Shoulders & Hood Collar */}
+          <path
+            d="M12 55 Q16 44 25 43 L32 48 L39 43 Q48 44 52 55 Z"
+            fill="#881313"
+            stroke="#450a0a"
+            strokeWidth="1.2"
+          />
+          <path
+            d="M21 44 Q24 49 32 50 Q40 49 43 44 Q41 41 38 42 L32 46 L26 42 Q23 41 21 44 Z"
+            fill="#991b1b"
+            stroke="#450a0a"
+            strokeWidth="0.9"
+          />
+          {/* Hoodie drawstrings */}
+          <line x1="28.5" y1="48.5" x2="27.8" y2="55" stroke="#f8fafc" strokeWidth="1.15" strokeLinecap="round" opacity="0.9" />
+          <line x1="35.5" y1="48.5" x2="36.2" y2="55" stroke="#f8fafc" strokeWidth="1.15" strokeLinecap="round" opacity="0.9" />
+          {/* Neck */}
+          <rect x="28.6" y="42.2" width="6.8" height="5.5" rx="2" fill="#e6b797" />
+          {/* Ears */}
+          <ellipse cx="20.4" cy="32.5" rx="2.1" ry="3.2" fill="#f1c5a4" stroke="#9a6b4c" strokeWidth="0.7" />
+          <ellipse cx="43.6" cy="32.5" rx="2.1" ry="3.2" fill="#f1c5a4" stroke="#9a6b4c" strokeWidth="0.7" />
+          {/* Friendly Oval Face */}
+          <path
+            d="M21 26 Q21 44 32 46.2 Q43 44 43 26 Q43 17.5 32 17.5 Q21 17.5 21 26 Z"
+            fill="#f7d5b8"
+            stroke="#9a6b4c"
+            strokeWidth="0.9"
+          />
+          {/* Subtle warm cheek glow */}
+          <ellipse cx="25.2" cy="35.6" rx="2.3" ry="1.2" fill="#f43f5e" opacity="0.18" />
+          <ellipse cx="38.8" cy="35.6" rx="2.3" ry="1.2" fill="#f43f5e" opacity="0.18" />
+          {/* Stylish Black Tousled Hair */}
+          <path
+            d="M19.8 29 Q19 18 27 14.2 Q33 12 40 15.2 Q45 18 44.2 29 Q42.5 23 39.5 22 Q34.5 24 29 21.6 Q23.5 22.8 19.8 29 Z"
+            fill="#18181b"
+            stroke="#09090b"
+            strokeWidth="0.9"
+            strokeLinejoin="round"
+          />
+          {/* Hair top highlight */}
+          <path d="M26.5 16.5 Q32 15 37.5 17.2" fill="none" stroke="#3f3f46" strokeWidth="1.2" strokeLinecap="round" />
+          {/* Relaxed Eyebrows */}
+          <path d="M24 26.8 Q27 25.7 29.8 26.7" fill="none" stroke="#18181b" strokeWidth="1.35" strokeLinecap="round" />
+          <path d="M34.2 26.7 Q37 25.7 40 26.8" fill="none" stroke="#18181b" strokeWidth="1.35" strokeLinecap="round" />
+          {/* Friendly Eyes */}
+          <ellipse cx="27" cy="30.6" rx="2.1" ry="1.8" fill="#ffffff" />
+          <circle cx="27.2" cy="30.6" r="1.2" fill="#27272a" />
+          <circle cx="26.7" cy="30.1" r="0.45" fill="#ffffff" />
+          <ellipse cx="37" cy="30.6" rx="2.1" ry="1.8" fill="#ffffff" />
+          <circle cx="36.8" cy="30.6" r="1.2" fill="#27272a" />
+          <circle cx="36.3" cy="30.1" r="0.45" fill="#ffffff" />
+          {/* Thin White/Silver-Rimmed Rectangular Glasses */}
+          <rect x="22.7" y="28.1" width="8.1" height="5.2" rx="1.3" fill="rgba(255,255,255,0.14)" stroke="#e2e8f0" strokeWidth="1.15" />
+          <rect x="33.2" y="28.1" width="8.1" height="5.2" rx="1.3" fill="rgba(255,255,255,0.14)" stroke="#e2e8f0" strokeWidth="1.15" />
+          <line x1="30.8" y1="30.3" x2="33.2" y2="30.3" stroke="#e2e8f0" strokeWidth="1.1" />
+          <line x1="20.8" y1="30.1" x2="22.7" y2="30.2" stroke="#cbd5e1" strokeWidth="1" />
+          <line x1="41.3" y1="30.2" x2="43.2" y2="30.1" stroke="#cbd5e1" strokeWidth="1" />
+          {/* Nose */}
+          <path d="M32 31.8 L31.2 35.1 Q32 35.8 33 35.1" fill="none" stroke="#b07d5b" strokeWidth="1.05" strokeLinecap="round" />
+          {/* Neat Mustache & Goatee framing a Bright Toothy Smile */}
+          <path d="M27.3 37.3 Q32 35.5 36.7 37.3 Q35.3 38.4 32 37.7 Q28.7 38.4 27.3 37.3 Z" fill="#18181b" />
+          {/* Bright Toothy Smile */}
+          <path d="M28 38.4 Q32 42.3 36 38.4 Z" fill="#ffffff" stroke="#7c2d12" strokeWidth="0.7" />
+          {/* Chin Goatee */}
+          <path d="M28.6 42.8 Q32 46.8 35.4 42.8 Q32 44.3 28.6 42.8 Z" fill="#18181b" />
+        </g>
+      )}
+
+      {heroId === 'levy_gotham' && awakened && (
+        <g>
+          {/* Phase 2: Awakened / Creepy — Dark Crimson Shadow Glow */}
+          <circle cx="32" cy="31" r="22" fill="#dc2626" opacity="0.22" />
+          {/* Darkened Blood-Red Hoodie */}
+          <path
+            d="M12 55 Q16 44 25 43 L32 48 L39 43 Q48 44 52 55 Z"
+            fill="#450a0a"
+            stroke="#09090b"
+            strokeWidth="1.3"
+          />
+          <path
+            d="M21 44 Q24 49 32 50 Q40 49 43 44 Q41 41 38 42 L32 46 L26 42 Q23 41 21 44 Z"
+            fill="#660d0d"
+            stroke="#18181b"
+            strokeWidth="0.9"
+          />
+          <line x1="28.5" y1="48.5" x2="27.8" y2="55" stroke="#fca5a5" strokeWidth="1" opacity="0.55" />
+          <line x1="35.5" y1="48.5" x2="36.2" y2="55" stroke="#fca5a5" strokeWidth="1" opacity="0.55" />
+          {/* Neck in shadow */}
+          <rect x="28.6" y="42.2" width="6.8" height="5.5" rx="2" fill="#a89894" />
+          {/* Pale / Gaunt Face */}
+          <path
+            d="M21 26 Q21.6 44.2 32 46.5 Q42.4 44.2 43 26 Q43 17.5 32 17.5 Q21 17.5 21 26 Z"
+            fill="#dad0cc"
+            stroke="#3f2b2b"
+            strokeWidth="1"
+          />
+          {/* Gaunt Hollow Cheek Shadows */}
+          <path d="M22.2 35 Q25.2 38.2 24.4 42.4 Q22 39.2 22.2 35 Z" fill="#8b7778" opacity="0.55" />
+          <path d="M41.8 35 Q38.8 38.2 39.6 42.4 Q42 39.2 41.8 35 Z" fill="#8b7778" opacity="0.55" />
+          {/* Heavy Shadow Across Forehead */}
+          <path d="M21 24 Q32 27.5 43 24 L43 18 Q32 16 21 18 Z" fill="#18181b" opacity="0.34" />
+          {/* Tousled Black Hair */}
+          <path
+            d="M19.5 29 Q18.8 17.5 27 14 Q33 11.6 40.2 15 Q45.2 17.8 44.5 29 Q42.2 22.6 39.3 21.8 Q34.5 24.5 28.8 21.4 Q23.2 23 19.5 29 Z"
+            fill="#09090b"
+            stroke="#000000"
+            strokeWidth="1"
+          />
+          {/* Prominent Dark Under-Eye Bags / Circles */}
+          <path d="M23.5 33.4 Q27 36.2 30.4 33.4 Q27 34.8 23.5 33.4 Z" fill="#3b1d2e" opacity="0.88" />
+          <path d="M33.6 33.4 Q37 36.2 40.5 33.4 Q37 34.8 33.6 33.4 Z" fill="#3b1d2e" opacity="0.88" />
+          <path d="M24.2 34.4 Q27 36.1 29.8 34.4" fill="none" stroke="#1e0b16" strokeWidth="0.85" opacity="0.85" />
+          <path d="M34.2 34.4 Q37 36.1 39.8 34.4" fill="none" stroke="#1e0b16" strokeWidth="0.85" opacity="0.85" />
+          {/* Raised Intense Uncanny Eyebrows */}
+          <path d="M23.6 26.2 Q27 24.4 30.2 26.5" fill="none" stroke="#09090b" strokeWidth="1.4" strokeLinecap="round" />
+          <path d="M33.8 26.5 Q37 24.4 40.4 26.2" fill="none" stroke="#09090b" strokeWidth="1.4" strokeLinecap="round" />
+          {/* Wide Staring Uncanny Eyes + Pinpoint Crimson-Ringed Pupils */}
+          <ellipse cx="27" cy="30.6" rx="2.9" ry="2.55" fill="#fef2f2" stroke="#18181b" strokeWidth="0.9" />
+          <circle cx="27" cy="30.6" r="1.25" fill="#dc2626" />
+          <circle cx="27" cy="30.6" r="0.62" fill="#09090b" />
+          <ellipse cx="37" cy="30.6" rx="2.9" ry="2.55" fill="#fef2f2" stroke="#18181b" strokeWidth="0.9" />
+          <circle cx="37" cy="30.6" r="1.25" fill="#dc2626" />
+          <circle cx="37" cy="30.6" r="0.62" fill="#09090b" />
+          {/* Thin-Rimmed Glasses with Eerie Red Glint */}
+          <rect x="22.6" y="27.8" width="8.3" height="5.5" rx="1.2" fill="rgba(220,38,38,0.12)" stroke="#e2e8f0" strokeWidth="1.1" />
+          <rect x="33.1" y="27.8" width="8.3" height="5.5" rx="1.2" fill="rgba(220,38,38,0.12)" stroke="#e2e8f0" strokeWidth="1.1" />
+          <line x1="30.9" y1="30.2" x2="33.1" y2="30.2" stroke="#e2e8f0" strokeWidth="1.05" />
+          {/* Sharp Nose Shadow */}
+          <path d="M32 31.6 L31.2 35.3 L33 35.3" fill="none" stroke="#574343" strokeWidth="1.05" strokeLinecap="round" />
+          {/* Mustache & Goatee + Tight Closed-Mouth Creepy Smirk */}
+          <path d="M27 37.6 Q32 35.9 37 37.6 Q35.3 38.6 32 37.9 Q28.7 38.6 27 37.6 Z" fill="#09090b" />
+          <path d="M27.4 39.8 Q31.8 41.3 36.8 39.1" fill="none" stroke="#18181b" strokeWidth="1.45" strokeLinecap="round" />
+          <path d="M28.6 42.9 Q32 46.9 35.4 42.9 Q32 44.5 28.6 42.9 Z" fill="#09090b" />
         </g>
       )}
 
@@ -522,52 +818,89 @@ const PlinthBase: React.FC<{
   );
 };
 
-export const ANIME_HERO_SPRITE_URLS: Record<AnimeHeroId, string> = {
+export const ANIME_HERO_SPRITE_URLS: Partial<Record<AnimeHeroId, string>> = {
   gojo: '/assets/aistudio/gojo.png',
   sukuna: '/assets/aistudio/sukuna.png',
   saitama: '/assets/aistudio/saitama.png',
   dio: '/assets/aistudio/dio.png',
+  levy_gotham: '/assets/aistudio/levy_gotham_p1.png',
+  // jotaro: '/assets/aistudio/jotaro.png', // Uses built-in Star Platinum/Jotaro SVG until custom skin is added
+  // king_crimson: '/assets/aistudio/diavolo.png', // Prototype uses built-in SVG until custom skin is added
 };
+
+const LEVY_GOTHAM_AWAKENED_SPRITE_URL = '/assets/aistudio/levy_gotham_p2.png';
 
 const AnimeHeroSprite: React.FC<{
   heroId: AnimeHeroId;
   color: Color;
+  awakened?: boolean;
   className?: string;
-}> = ({ heroId, color, className = 'w-full h-full' }) => {
+}> = ({ heroId, color, awakened = false, className = 'w-full h-full' }) => {
   const [failed, setFailed] = React.useState(false);
+
+  const spriteUrl =
+    heroId === 'levy_gotham' && awakened
+      ? LEVY_GOTHAM_AWAKENED_SPRITE_URL
+      : ANIME_HERO_SPRITE_URLS[heroId];
 
   React.useEffect(() => {
     setFailed(false);
-  }, [heroId]);
+  }, [heroId, spriteUrl]);
 
-  if (failed) {
+  if (!spriteUrl || failed) {
     return (
-      <div className={`relative ${className}`}>
-        <AnimeHeroSvg heroId={heroId} color={color} />
+      <div
+        className={`relative ${className}`}
+        data-levy-phase={heroId === 'levy_gotham' ? (awakened ? '2' : '1') : undefined}
+      >
+        {heroId === 'levy_gotham' && awakened && (
+          <div
+            aria-hidden="true"
+            className="animate-levy-creepy-aura pointer-events-none absolute -inset-[10%] rounded-full"
+            style={{
+              background:
+                'radial-gradient(circle, rgba(220,38,38,0.58) 0%, rgba(127,29,29,0.34) 55%, rgba(10,2,4,0) 78%)',
+            }}
+          />
+        )}
+        <AnimeHeroSvg heroId={heroId} color={color} awakened={awakened} />
       </div>
     );
   }
 
   const meta = ANIME_HERO_META[heroId];
   const isWhite = color === 'w';
+  const isLevyAwakened = heroId === 'levy_gotham' && awakened;
+  const ringBorderColor = isLevyAwakened ? '#ef4444' : meta.ringColor;
 
   return (
     <div
+      data-levy-phase={heroId === 'levy_gotham' ? (awakened ? '2' : '1') : undefined}
       className={`pointer-events-none relative flex items-end justify-center pt-[2%] pb-[2%] select-none ${className}`}
     >
+      {isLevyAwakened && (
+        <div
+          aria-hidden="true"
+          className="animate-levy-creepy-aura pointer-events-none absolute -inset-[10%] rounded-full"
+          style={{
+            background:
+              'radial-gradient(circle, rgba(220,38,38,0.62) 0%, rgba(127,29,29,0.38) 54%, rgba(10,2,4,0) 78%)',
+          }}
+        />
+      )}
       <img
-        src={ANIME_HERO_SPRITE_URLS[heroId]}
-        alt={meta.name}
+        src={spriteUrl}
+        alt={isLevyAwakened ? 'Levy Gotham (Awakened)' : meta.name}
         draggable={false}
         onError={() => setFailed(true)}
-        className="pointer-events-none h-[96%] w-[96%] object-contain object-bottom drop-shadow-[0_2px_3px_rgba(0,0,0,0.48)] select-none"
+        className="pointer-events-none relative z-10 h-[96%] w-[96%] object-contain object-bottom drop-shadow-[0_2px_3px_rgba(0,0,0,0.48)] select-none"
       />
       <span
-        className="pointer-events-none absolute top-[3%] left-[3%] flex h-[22%] w-[22%] min-h-[14px] min-w-[14px] items-center justify-center rounded-full text-[9px] leading-none font-extrabold shadow-sm"
+        className="pointer-events-none absolute top-[3%] left-[3%] z-20 flex h-[22%] w-[22%] min-h-[14px] min-w-[14px] items-center justify-center rounded-full text-[9px] leading-none font-extrabold shadow-sm"
         style={{
           backgroundColor: isWhite ? '#f8fafc' : '#18181b',
           color: isWhite ? '#111827' : '#f8fafc',
-          border: `1.5px solid ${meta.ringColor}`,
+          border: `1.5px solid ${ringBorderColor}`,
         }}
         aria-hidden="true"
       >
@@ -578,14 +911,21 @@ const AnimeHeroSprite: React.FC<{
 };
 
 export const ChessPieceSvg: React.FC<{
-  piece: Pick<Piece, 'type' | 'color' | 'tier' | 'heroId'>;
+  piece: Pick<Piece, 'type' | 'color' | 'tier' | 'heroId' | 'awakened'>;
   skin: PieceSkinId;
   className?: string;
 }> = ({ piece, skin, className = 'w-full h-full' }) => {
   const rawId = React.useId().replace(/:/g, '');
 
   if (piece.tier === 'anime' && piece.heroId) {
-    return <AnimeHeroSprite heroId={piece.heroId} color={piece.color} className={className} />;
+    return (
+      <AnimeHeroSprite
+        heroId={piece.heroId}
+        color={piece.color}
+        awakened={piece.awakened}
+        className={className}
+      />
+    );
   }
 
   const pal = getSkinPalette(skin, piece.color);

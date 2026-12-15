@@ -175,6 +175,9 @@ const HERO_LABELS: Record<string, string> = {
   sukuna: 'Ryomen Sukuna',
   saitama: 'Saitama',
   dio: 'DIO',
+  jotaro: 'Jotaro Kujo',
+  king_crimson: 'Diavolo',
+  levy_gotham: 'Levy Gotham',
 };
 
 const COMMON_BOOK_UCIS = new Set([

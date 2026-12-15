@@ -8,7 +8,9 @@ export type AnimeMoveAudioKind =
   | 'sukuna_move'
   | 'sukuna_capture'
   | 'dio_timeskip'
-  | 'dio_capture';
+  | 'dio_capture'
+  | 'king_crimson_move'
+  | 'king_crimson_capture';
 
 export interface AnimeMoveVfxPlan {
   vfxKind: VfxOverlay['kind'] | null;
@@ -104,6 +106,7 @@ export function getAnimeMoveVfxPlan(
           };
 
     case 'dio':
+    case 'jotaro':
       if (isCapture) {
         return {
           vfxKind: 'dio_capture',
@@ -127,6 +130,31 @@ export function getAnimeMoveVfxPlan(
         instantTeleport: true,
         audioKind: 'dio_timeskip',
       };
+
+    case 'king_crimson':
+      if (isCapture) {
+        return {
+          vfxKind: 'king_crimson_capture',
+          durationMs: 680,
+          screenShake: true,
+          dioTimeSkipScreen: false,
+          dioTimeSkipDurationMs: 0,
+          instantTeleport: true,
+          audioKind: 'king_crimson_capture',
+        };
+      }
+      return {
+        vfxKind: 'king_crimson_move',
+        durationMs: 560,
+        screenShake: false,
+        dioTimeSkipScreen: false,
+        dioTimeSkipDurationMs: 0,
+        instantTeleport: true,
+        audioKind: 'king_crimson_move',
+      };
+
+    case 'levy_gotham':
+      return null;
   }
 }
 
@@ -134,5 +162,6 @@ export function isInstantTeleportHero(
   heroId: AnimeHeroId | undefined,
   isTimeStopped = false
 ): boolean {
-  return heroId === 'dio' && !isTimeStopped;
+  if (heroId === 'king_crimson') return true;
+  return (heroId === 'dio' || heroId === 'jotaro') && !isTimeStopped;
 }
