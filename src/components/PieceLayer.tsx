@@ -200,7 +200,7 @@ export const PieceLayer: React.FC<PieceLayerProps> = ({
   ].sort((a, b) => a.piece.id.localeCompare(b.piece.id));
 
   return (
-    <div className="pointer-events-none absolute inset-0 overflow-hidden">
+    <div className="pointer-events-none absolute inset-0 z-30 overflow-hidden">
       {combinedEntries.map((entry) =>
         renderPieceNode(
           entry.piece,

@@ -11,7 +11,7 @@ import { ChessPlayersPanel } from './components/ChessPlayersPanel';
 import { CoachReviewPanel, RetryFeedbackState } from './components/CoachReviewPanel';
 import { EvalBar } from './components/EvalBar';
 import { GameReviewModal } from './components/GameReviewModal';
-import { LevyAnnihilationVfx } from './components/LevyGothamVfx';
+import { LevyAnnihilationVfx, LevyCoachChatbox } from './components/LevyGothamVfx';
 import { OnlineAccountModal } from './components/OnlineAccountModal';
 import { AdminTagBadge, OnlineChatBar } from './components/OnlineChatBar';
 import { OnlineLobbyPanel } from './components/OnlineLobbyPanel';
@@ -329,6 +329,9 @@ export default function App() {
     heroId?: AnimeHeroId;
     targetPiece?: Piece;
   } | null>(null);
+  const [levyCoachBubbleKey, setLevyCoachBubbleKey] = useState<number | null>(null);
+  const levyCoachIntroShownRef = useRef<Set<string>>(new Set());
+  const levyCoachTimerRef = useRef<number | null>(null);
   const shakeTimerRef = useRef<number | null>(null);
   const knockbackRecoilTimerRef = useRef<number | null>(null);
   const knockbackClearTimerRef = useRef<number | null>(null);
@@ -1271,6 +1274,12 @@ export default function App() {
     setPiecePositionOverrides({});
     setTremblingPieceIds(new Set());
     setFlingingPieceIds(new Set());
+    if (levyCoachTimerRef.current !== null) {
+      window.clearTimeout(levyCoachTimerRef.current);
+      levyCoachTimerRef.current = null;
+    }
+    levyCoachIntroShownRef.current.clear();
+    setLevyCoachBubbleKey(null);
     setZaWarudoAudioPending(false);
     setMsLoopPreEndPending(false);
   }, []);
@@ -1315,6 +1324,9 @@ export default function App() {
       }
       if (dioTimeSkipTimerRef.current !== null) {
         window.clearTimeout(dioTimeSkipTimerRef.current);
+      }
+      if (levyCoachTimerRef.current !== null) {
+        window.clearTimeout(levyCoachTimerRef.current);
       }
       for (const timerId of vfxTimersRef.current) {
         window.clearTimeout(timerId);
@@ -1524,12 +1536,18 @@ export default function App() {
       const animeMovePlan = !move.skillId
         ? getAnimeMoveVfxPlan(movedPiece?.heroId, result.capturedPieces.length > 0, {
             isTimeStopped,
+            awakened: Boolean(movedPiece?.awakened),
           })
         : null;
 
       // Keep captured pieces mounted until impact (delayed for Hollow Purple, Malevolent Shrine, Serious Punch, Road Roller & Annihilation;
-      // Cleave and Levy Awakening render their own victim piece disintegration VFX directly)
-      if (result.capturedPieces.length > 0 && move.skillId !== 'cleave' && !result.levyAwakening) {
+      // Cleave, Laser Eye, and Levy Awakening render their own victim piece obliteration/explosion VFX directly)
+      if (
+        result.capturedPieces.length > 0 &&
+        move.skillId !== 'cleave' &&
+        move.skillId !== 'laser_eye' &&
+        !result.levyAwakening
+      ) {
         const now = Date.now();
         const isHollowPurple = move.skillId === 'hollow_purple';
         const isMalevolentShrine = move.skillId === 'malevolent_shrine';
@@ -1562,7 +1580,7 @@ export default function App() {
             : isRoadRoller
             ? 3550
             : isAnnihilation
-            ? 1750
+            ? 5200
             : hasTurnShrineSlashes
             ? 820
             : 250
@@ -1644,9 +1662,11 @@ export default function App() {
               : isCrimsonChop
               ? 1250
               : isLaserEye
-              ? 950
+              ? result.capturedPieces.length > 0
+                ? 2050
+                : 1050
               : isAnnihilation
-              ? 2650
+              ? 7200
               : 760;
           if (move.skillId === 'hollow_purple') {
             aiDelayUntilRef.current = performance.now() + 3550;
@@ -1660,12 +1680,21 @@ export default function App() {
             aiDelayUntilRef.current = performance.now() + 1200;
             triggerScreenShake();
           } else if (isLaserEye) {
-            aiDelayUntilRef.current = performance.now() + 900;
-            triggerScreenShake();
+            const obliterated = result.capturedPieces.length > 0;
+            aiDelayUntilRef.current = performance.now() + (obliterated ? 2000 : 1000);
+            if (obliterated) {
+              window.setTimeout(() => {
+                soundEngine.playLevyExplosion();
+                triggerScreenShake();
+              }, 1000);
+            }
           } else if (isAnnihilation) {
-            aiDelayUntilRef.current = performance.now() + 2800;
-            window.setTimeout(() => triggerScreenShake(), 420);
-            window.setTimeout(() => triggerScreenShake(), 1480);
+            aiDelayUntilRef.current = performance.now() + 7300;
+            window.setTimeout(() => triggerScreenShake(), 2250);
+            window.setTimeout(() => triggerScreenShake(), 3750);
+            window.setTimeout(() => triggerScreenShake(), 4600);
+            window.setTimeout(() => triggerScreenShake(), 5250);
+            window.setTimeout(() => triggerScreenShake(), 6500);
           } else if (isUnlimitedVoid) {
             aiDelayUntilRef.current = performance.now() + 8080;
             if (unlimitedVoidTimerRef.current !== null) {
@@ -1777,33 +1806,60 @@ export default function App() {
               squares: vfxSquares,
               pieceId: movedPiece?.id,
               pieceColor: movedPiece?.color,
-              targetPiece: isCleave ? result.capturedPieces[0] : undefined,
+              targetPiece: isCleave || isLaserEye ? result.capturedPieces[0] : undefined,
             },
             vfxDurationMs
           );
         }
       } else if (result.levyAwakening) {
-        // Phase 1 -> Phase 2 Levy Gotham capture-rejection trap & counter-laser cutscene
         const awk = result.levyAwakening;
-        soundEngine.playLevyAwakening();
-        aiDelayUntilRef.current = performance.now() + 2150;
-        window.setTimeout(() => triggerScreenShake(), 520);
-        spawnVfx(
-          {
-            kind: 'levy_awakening',
-            originRow: awk.levyRow,
-            originCol: awk.levyCol,
-            targetRow: awk.fromRow,
-            targetCol: awk.fromCol,
-            targetPiece: awk.attackerPiece,
-          },
-          2100
-        );
-        if (result.state.status !== 'playing') {
-          window.setTimeout(
-            () => soundEngine.playGameEnd(result.state.winner === activeMatchConfig.playerColor),
-            2100
+        if (awk.alreadyAwakened) {
+          // Phase 2 Levy passive counter-laser: 1s laser + gradual red heat -> explosion SFX & realistic fireball
+          soundEngine.playLevyLaser();
+          aiDelayUntilRef.current = performance.now() + 2050;
+          window.setTimeout(() => {
+            soundEngine.playLevyExplosion();
+            triggerScreenShake();
+          }, 1000);
+          spawnVfx(
+            {
+              kind: 'laser_eye',
+              originRow: awk.levyRow,
+              originCol: awk.levyCol,
+              targetRow: awk.fromRow,
+              targetCol: awk.fromCol,
+              targetPiece: awk.attackerPiece,
+            },
+            2050
           );
+          if (result.state.status !== 'playing') {
+            window.setTimeout(
+              () => soundEngine.playGameEnd(result.state.winner === activeMatchConfig.playerColor),
+              2050
+            );
+          }
+        } else {
+          // Phase 1 -> Phase 2 Levy Gotham capture-rejection trap & counter-laser cutscene
+          soundEngine.playLevyAwakening();
+          aiDelayUntilRef.current = performance.now() + 2450;
+          window.setTimeout(() => triggerScreenShake(), 1380);
+          spawnVfx(
+            {
+              kind: 'levy_awakening',
+              originRow: awk.levyRow,
+              originCol: awk.levyCol,
+              targetRow: awk.fromRow,
+              targetCol: awk.fromCol,
+              targetPiece: awk.attackerPiece,
+            },
+            2400
+          );
+          if (result.state.status !== 'playing') {
+            window.setTimeout(
+              () => soundEngine.playGameEnd(result.state.winner === activeMatchConfig.playerColor),
+              2400
+            );
+          }
         }
       } else {
         // Play arrival sound synchronized cleanly with piece movement (instant for DIO Time Skip)
@@ -1839,6 +1895,9 @@ export default function App() {
                 break;
               case 'king_crimson_capture':
                 soundEngine.playKingCrimsonCapture();
+                break;
+              case 'levy_explosion':
+                soundEngine.playLevyExplosion();
                 break;
             }
             if (result.state.status !== 'playing') {
@@ -2017,7 +2076,7 @@ export default function App() {
             : move.skillId === 'serious_punch' || move.skillId === 'road_roller'
             ? 5050
             : move.skillId === 'annihilation'
-            ? 2700
+            ? 7250
             : 420
         );
       }
@@ -3070,8 +3129,26 @@ export default function App() {
       // Otherwise select friendly piece on square (or deselect)
       const clickedPiece = getPieceAt(interactiveBoardState.pieces, row, col);
       if (clickedPiece && clickedPiece.color === interactiveBoardState.turn) {
-        setSelectedPieceId(clickedPiece.id === selectedPieceId ? null : clickedPiece.id);
+        const isSelecting = clickedPiece.id !== selectedPieceId;
+        setSelectedPieceId(isSelecting ? clickedPiece.id : null);
         setActiveSkill(null);
+        if (
+          isSelecting &&
+          clickedPiece.tier === 'anime' &&
+          clickedPiece.heroId === 'levy_gotham' &&
+          !levyCoachIntroShownRef.current.has(clickedPiece.id)
+        ) {
+          levyCoachIntroShownRef.current.add(clickedPiece.id);
+          soundEngine.playLevySelected();
+          if (levyCoachTimerRef.current !== null) {
+            window.clearTimeout(levyCoachTimerRef.current);
+          }
+          setLevyCoachBubbleKey(Date.now());
+          levyCoachTimerRef.current = window.setTimeout(() => {
+            levyCoachTimerRef.current = null;
+            setLevyCoachBubbleKey(null);
+          }, 3600);
+        }
       } else {
         setSelectedPieceId(null);
         setActiveSkill(null);
@@ -5510,7 +5587,7 @@ export default function App() {
           {/* Responsive Board Container Sizing */}
           <div className="flex flex-col items-center">
             {/* Top Player Bar aligned over the board (offset by optional left codex slot + eval bar width) */}
-            <div className="flex w-full items-center gap-2.5">
+            <div className="relative z-10 flex w-full items-center gap-2.5">
               {hasSpecialPieces && (
                 <div
                   className="hidden shrink-0 lg:block lg:w-[220px] xl:w-[248px]"
@@ -5561,7 +5638,9 @@ export default function App() {
                 </div>
               )}
 
-              <EvalBar evalScore={displayedEvalScore} flipped={flipped} />
+              <div className="relative z-10 flex shrink-0 items-stretch">
+                <EvalBar evalScore={displayedEvalScore} flipped={flipped} />
+              </div>
 
               <div className={`relative ${boardWidthClass}`}>
                 <ChessBoard
@@ -5591,6 +5670,20 @@ export default function App() {
                   onSkillConfirmSquare={handleSkillConfirmSquare}
                   onEditorRightClick={handleEditorRightClick}
                 />
+
+                {/* Chess.com-style Coach Selection Chatbox on first click of Levy Gotham */}
+                {levyCoachBubbleKey !== null && (
+                  <LevyCoachChatbox
+                    key={levyCoachBubbleKey}
+                    onDismiss={() => {
+                      if (levyCoachTimerRef.current !== null) {
+                        window.clearTimeout(levyCoachTimerRef.current);
+                        levyCoachTimerRef.current = null;
+                      }
+                      setLevyCoachBubbleKey(null);
+                    }}
+                  />
+                )}
 
                 {/* Rejected Anime Capture / Knockback Reason Popup */}
                 {rejectedCapturePopup && (
@@ -5773,7 +5866,7 @@ export default function App() {
             </div>
 
             {/* Bottom Player Bar + Active Skill Bar aligned directly beneath the board */}
-            <div className="flex w-full items-start gap-2.5">
+            <div className="relative z-10 flex w-full items-start gap-2.5">
               {hasSpecialPieces && (
                 <div
                   className="hidden shrink-0 lg:block lg:w-[220px] xl:w-[248px]"

@@ -814,11 +814,12 @@ export function generatePseudoLegalMovesForPiece(
       }
       case 'levy_gotham': {
         if (piece.awakened) {
-          // Phase 2: Unrestricted teleport movement to ANY empty square on the board
+          // Phase 2: Unrestricted teleport to ANY empty square OR capture ANY enemy piece on the board
           for (let r = 0; r < 8; r++) {
             for (let c = 0; c < 8; c++) {
               if (r === piece.row && c === piece.col) continue;
-              if (!getPieceAt(state.pieces, r, c)) {
+              const occ = getPieceAt(state.pieces, r, c);
+              if (!occ || occ.color !== piece.color) {
                 moves.push({
                   pieceId: piece.id,
                   fromRow: piece.row,
@@ -1555,6 +1556,7 @@ export interface LevyAwakeningEvent {
   attackerPiece: Piece;
   fromRow: number;
   fromCol: number;
+  alreadyAwakened?: boolean;
 }
 
 export interface ApplyMoveResult {
@@ -2095,17 +2097,28 @@ export function applyMoveUnchecked(
     ? getPieceAt(next.pieces, move.fromRow, move.toCol)
     : directVictim;
 
-  // Levy Gotham Phase 1 Trap: attempting to capture an UNDEFENDED Phase 1 Levy rejects the capture,
-  // awakens Levy into Phase 2, and counter-lasers the attacking piece on its own square!
-  if (
+  // Levy Gotham Counter-Laser:
+  // - Phase 1 Trap: attempting to capture Phase 1 Levy (defended or undefended) rejects the capture,
+  //   awakens Levy into Phase 2, and counter-lasers the attacking piece on its own square.
+  // - Phase 2 Passive: attempting to capture an already-awakened Phase 2 Levy (defended or not)
+  //   ALWAYS rejects the capture and counter-lasers the attacking piece on its own square.
+  const isPhase1LevyTrap =
     !options?.blindToLevyTrap &&
-    attemptedVictim &&
-    attemptedVictim.color !== piece.color &&
-    attemptedVictim.tier === 'anime' &&
-    attemptedVictim.heroId === 'levy_gotham' &&
-    !attemptedVictim.awakened &&
-    !isPieceDefendedByAlly(prevState, attemptedVictim)
-  ) {
+    Boolean(attemptedVictim) &&
+    attemptedVictim!.color !== piece.color &&
+    attemptedVictim!.tier === 'anime' &&
+    attemptedVictim!.heroId === 'levy_gotham' &&
+    !attemptedVictim!.awakened;
+
+  const isPhase2LevyCounter =
+    Boolean(attemptedVictim) &&
+    attemptedVictim!.color !== piece.color &&
+    attemptedVictim!.tier === 'anime' &&
+    attemptedVictim!.heroId === 'levy_gotham' &&
+    Boolean(attemptedVictim!.awakened);
+
+  if (attemptedVictim && (isPhase1LevyTrap || isPhase2LevyCounter)) {
+    const alreadyAwakened = Boolean(attemptedVictim.awakened);
     const attackerSnapshot: Piece = {
       ...piece,
       cooldowns: { ...piece.cooldowns },
@@ -2138,7 +2151,7 @@ export function applyMoveUnchecked(
       toRow: attemptedVictim.row,
       toCol: attemptedVictim.col,
     };
-    san = `Levy Awakens! (${fromAlg}⚡)`;
+    san = alreadyAwakened ? `Levy Laser (${fromAlg}⚡)` : `Levy Awakens! (${fromAlg}⚡)`;
 
     finishTurnProgression(
       next,
@@ -2169,6 +2182,7 @@ export function applyMoveUnchecked(
         attackerPiece: attackerSnapshot,
         fromRow: move.fromRow,
         fromCol: move.fromCol,
+        alreadyAwakened,
       },
       pushedPieces,
       shrineSlashSquares,

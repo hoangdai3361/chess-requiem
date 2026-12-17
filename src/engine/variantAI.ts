@@ -224,9 +224,6 @@ function scoreMoveOrdering(state: GameState, m: ChessMove, ttBestKey?: string): 
   if (m.skillId) {
     // High tactical priority for impactful skills
     switch (m.skillId) {
-      case 'annihilation':
-        score += 1400;
-        break;
       case 'laser_eye':
         score += 1050;
         break;
@@ -319,7 +316,8 @@ export function searchBestVariantMove(
   elo: number,
   timeBudgetMs = 650
 ): VariantSearchResult {
-  const legal = generateLegalMoves(state, true);
+  // Ban AI/Stockfish from using Levy Gotham's Annihilation
+  const legal = generateLegalMoves(state, true).filter((m) => m.skillId !== 'annihilation');
   if (legal.length === 0) {
     return {
       bestMove: null,
@@ -380,7 +378,9 @@ export function searchBestVariantMove(
       if (alpha >= beta) return cached.score;
     }
 
-    const moves = generateLegalMoves(nodeState, depth >= 2);
+    const moves = generateLegalMoves(nodeState, depth >= 2).filter(
+      (m) => m.skillId !== 'annihilation'
+    );
     if (moves.length === 0) {
       return isKingInCheck(nodeState, nodeState.turn) ? -29000 + (4 - depth) * 100 : 0;
     }

@@ -285,7 +285,7 @@ export function getActionCutsceneMs(
   extra?: { levyAwakening?: boolean }
 ): number {
   if (type === 'rewind') return 1400;
-  if (extra?.levyAwakening) return 2100;
+  if (extra?.levyAwakening) return 2400;
   if (type !== 'skill' || !move?.skillId) return 0;
   switch (move.skillId) {
     case 'unlimited_void':
@@ -299,7 +299,7 @@ export function getActionCutsceneMs(
     case 'za_warudo':
       return 3300;
     case 'annihilation':
-      return 2800;
+      return 7200;
     case 'time_erase':
       return 2300;
     case 'crimson_chop':
@@ -311,7 +311,7 @@ export function getActionCutsceneMs(
     case 'star_finger':
       return 1350;
     case 'laser_eye':
-      return 950;
+      return 2050;
     case 'cleave':
       return 950;
     case 'warp_strike':

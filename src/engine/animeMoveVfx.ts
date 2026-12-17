@@ -10,7 +10,8 @@ export type AnimeMoveAudioKind =
   | 'dio_timeskip'
   | 'dio_capture'
   | 'king_crimson_move'
-  | 'king_crimson_capture';
+  | 'king_crimson_capture'
+  | 'levy_explosion';
 
 export interface AnimeMoveVfxPlan {
   vfxKind: VfxOverlay['kind'] | null;
@@ -24,6 +25,7 @@ export interface AnimeMoveVfxPlan {
 
 export interface AnimeMoveVfxOptions {
   isTimeStopped?: boolean;
+  awakened?: boolean;
 }
 
 /**
@@ -154,6 +156,17 @@ export function getAnimeMoveVfxPlan(
       };
 
     case 'levy_gotham':
+      if (isCapture && options.awakened) {
+        return {
+          vfxKind: 'levy_capture_explosion',
+          durationMs: 1050,
+          screenShake: true,
+          dioTimeSkipScreen: false,
+          dioTimeSkipDurationMs: 0,
+          instantTeleport: false,
+          audioKind: 'levy_explosion',
+        };
+      }
       return null;
   }
 }

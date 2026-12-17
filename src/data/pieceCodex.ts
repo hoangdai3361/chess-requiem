@@ -167,7 +167,7 @@ export function getPieceCodexEntry(piece: {
         tierLabel: isAwakened ? 'Awakened Phase 2' : 'Special Hero',
         accentColor: isAwakened ? '#dc2626' : meta.ringColor,
         movementSummary: isAwakened
-          ? 'Unrestricted teleport to ANY empty square on the board.'
+          ? 'Unrestricted teleport to ANY empty square or capture ANY enemy piece on the board.'
           : 'Phase 1: Moves & captures identically to a standard Pawn.',
         passiveName: meta.passiveName,
         passiveDesc: meta.passiveDesc,

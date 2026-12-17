@@ -70,10 +70,10 @@ export class HybridChessEngine {
     const budget = elo >= 2400 ? 750 : elo >= 1400 ? 520 : 320;
     const varRes = await this.variantAI.search(state, elo, budget);
 
-    // Final safety guarantee: never return null if legal moves exist
+    // Final safety guarantee: never return null if legal moves exist (and ban AI from Annihilation)
     let finalMove = varRes.bestMove;
-    if (!finalMove) {
-      const legal = generateLegalMoves(state, true);
+    if (!finalMove || finalMove.skillId === 'annihilation') {
+      const legal = generateLegalMoves(state, true).filter((m) => m.skillId !== 'annihilation');
       finalMove = legal[0] ?? null;
     }
 

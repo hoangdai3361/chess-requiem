@@ -274,6 +274,7 @@ export interface VfxOverlay {
     | 'crimson_chop'
     | 'levy_awakening'
     | 'laser_eye'
+    | 'levy_capture_explosion'
     | 'annihilation'
     | 'return_to_zero'
     | 'shockwave'

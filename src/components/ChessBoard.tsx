@@ -76,7 +76,10 @@ import { CleaveVfx } from './CleaveVfx';
 import {
   LevyAnnihilationVignette,
   LevyAwakeningVfx,
+  LevyCaptureExplosionVfx,
   LevyLaserEyeVfx,
+  LevyPhase2BlackBorderOverlay,
+  LevyPhase2BlackoutLayer,
 } from './LevyGothamVfx';
 
 export interface BoardReviewOverlay {
@@ -837,24 +840,35 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
   const isTimeEraseActive =
     state.extraTurnsRemaining > 0 && state.timeStopSource === 'time_erase';
   const activeTimeEraseVfx = vfxList.find((v) => v.kind === 'time_erase');
+  const isLevyPhase2Active =
+    state.pieces.some((p) => p.heroId === 'levy_gotham' && p.awakened) ||
+    vfxList.some((v) => v.kind === 'levy_awakening');
+  const isLevyAnnihilationActive =
+    state.status === 'levy_annihilation' || vfxList.some((v) => v.kind === 'annihilation');
 
   return (
     <div
       ref={boardRef}
       data-testid="chess-board"
       data-time-erase-void={isTimeEraseActive ? 'true' : undefined}
+      data-levy-phase2={isLevyPhase2Active ? 'true' : undefined}
       onContextMenu={(e) => e.preventDefault()}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
       onPointerLeave={() => setHoverSq(null)}
-      className="relative aspect-square w-full overflow-hidden rounded-[4px] shadow-[0_8px_28px_rgba(0,0,0,0.45)] select-none touch-none"
+      className="relative z-[1] aspect-square w-full overflow-hidden rounded-[4px] shadow-[0_8px_28px_rgba(0,0,0,0.45)] select-none touch-none"
       style={{
         outline: isTimeEraseActive
           ? '2px solid rgba(244, 63, 94, 0.85)'
+          : isLevyPhase2Active
+          ? '1.5px solid rgba(0, 0, 0, 0.88)'
           : skin.borderAccent
           ? `2px solid ${skin.borderAccent}`
           : '1px solid rgba(0,0,0,0.45)',
+        boxShadow: isLevyPhase2Active
+          ? '0 0 0 2px rgba(0, 0, 0, 0.55), 0 0 24px 6px rgba(0, 0, 0, 0.72), 0 0 46px 12px rgba(0, 0, 0, 0.4)'
+          : undefined,
       }}
     >
       {/* Diavolo: Time Erase — Continuous Moving Cosmic Void (z-0, behind dissolved squares) */}
@@ -1128,9 +1142,10 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
                   )}
 
                   {/* Legal Move Dot (empty) or Capture Ring (occupied, including attemptable anime captures) */}
-                  {(legalMove || blockedCapture) && !activeSkill && (
+                  {!isLevyPhase2Active && (legalMove || blockedCapture) && !activeSkill && (
                     pieceHere && pieceHere.color !== state.turn ? (
                       <span
+                        data-testid="legal-capture-ring"
                         className={
                           isTimeEraseActive
                             ? 'pointer-events-none absolute inset-[8%] rounded-full border-[4px] border-rose-200/75 shadow-[0_0_12px_rgba(244,63,94,0.6)]'
@@ -1141,6 +1156,7 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
                       />
                     ) : (
                       <span
+                        data-testid="legal-move-dot"
                         className={
                           isTimeEraseActive
                             ? 'pointer-events-none h-[26%] w-[26%] rounded-full bg-rose-200/60 ring-1 ring-rose-500/50 shadow-[0_0_10px_rgba(244,63,94,0.65)]'
@@ -1188,7 +1204,10 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
         </div>
       )}
 
-      {/* Animated Piece Layer (always GPU-smooth translate3d transitions) */}
+      {/* Levy Gotham Phase 2: Pure pitch-black board strictly ABOVE squares & direction dots, strictly BELOW pieces */}
+      {isLevyPhase2Active && <LevyPhase2BlackoutLayer />}
+
+      {/* Animated Piece Layer (z-30: always GPU-smooth translate3d transitions strictly above pitch-black Phase 2 board) */}
       <PieceLayer
         state={state}
         dyingPieces={dyingPieces}
@@ -1225,9 +1244,11 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
         <KingCrimsonTimeEraseField remainingTurns={state.extraTurnsRemaining} />
       )}
 
+      {/* Levy Gotham Phase 2: Faint black border vignette strictly ABOVE pieces layer (z-32) */}
+      {isLevyPhase2Active && !isLevyAnnihilationActive && <LevyPhase2BlackBorderOverlay />}
+
       {/* Levy Gotham: Annihilation creepy dark vignette / crimson-shadow border shader */}
-      {(state.status === 'levy_annihilation' ||
-        vfxList.some((v) => v.kind === 'annihilation')) && <LevyAnnihilationVignette intense />}
+      {isLevyAnnihilationActive && <LevyAnnihilationVignette intense />}
 
       {/* Arrows SVG Layer (User Orange Right-Drag Arrows + Best Move Green Arrow + Threat Red Arrow) */}
       <svg
@@ -1596,7 +1617,22 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
               return (
                 <LevyLaserEyeVfx
                   key={vfx.id}
+                  vfx={vfx}
                   origin={{ x: (origin.x / 800) * 100, y: (origin.y / 800) * 100 }}
+                  target={{ x: (target.x / 800) * 100, y: (target.y / 800) * 100 }}
+                  pieceSkin={pieceSkin}
+                />
+              );
+            }
+
+            if (vfx.kind === 'levy_capture_explosion') {
+              const target = sqCenter(
+                vfx.targetRow ?? vfx.originRow,
+                vfx.targetCol ?? vfx.originCol
+              );
+              return (
+                <LevyCaptureExplosionVfx
+                  key={vfx.id}
                   target={{ x: (target.x / 800) * 100, y: (target.y / 800) * 100 }}
                 />
               );

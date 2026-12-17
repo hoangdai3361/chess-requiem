@@ -915,7 +915,7 @@ test('Levy Gotham Phase 1 behaves as a Pawn, fools Stockfish/AI, rejects undefen
   const e2e4 = e2Moves.find((m) => m.toRow === 4 && m.toCol === 4)!;
   assert.ok(e2e4);
 
-  // 2. Defended Phase 1 Levy CAN be captured normally without awakening
+  // 2. Defended Phase 1 Levy ALSO rejects capture, disintegrates attacker, and awakens into Phase 2
   const defendedBoard = createGameStateFromPieces(
     [
       mk('wk', 'w', 'k', 7, 4),
@@ -931,9 +931,12 @@ test('Levy Gotham Phase 1 behaves as a Pawn, fools Stockfish/AI, rejects undefen
   )!;
   assert.ok(defendedCap);
   const afterDefended = applyMove(defendedBoard, defendedCap);
-  assert.equal(afterDefended.levyAwakening, undefined, 'Defended Levy does NOT reject capture');
-  assert.equal(getPieceAt(afterDefended.state.pieces, 4, 4)?.id, 'bp_att');
-  assert.equal(afterDefended.state.pieces.some((p) => p.id === 'levy'), false);
+  assert.ok(afterDefended.levyAwakening, 'Defended Phase 1 Levy ALSO rejects capture and awakens');
+  assert.equal(afterDefended.levyAwakening.alreadyAwakened, false);
+  assert.equal(afterDefended.levyAwakening.attackerPiece.id, 'bp_att');
+  assert.equal(getPieceAt(afterDefended.state.pieces, 4, 4)?.id, 'levy');
+  assert.equal(getPieceAt(afterDefended.state.pieces, 4, 4)?.awakened, true);
+  assert.equal(afterDefended.state.pieces.some((p) => p.id === 'bp_att'), false);
 
   // 3. Undefended Phase 1 Levy fools Hybrid AI (blind to trap!) into capturing him as a free pawn
   const trapBoard = createGameStateFromPieces(
@@ -971,7 +974,7 @@ test('Levy Gotham Phase 1 behaves as a Pawn, fools Stockfish/AI, rejects undefen
     'Phase 2 awakened Levy routes to Variant AI (not Stockfish Pawn FEN)'
   );
 
-  // 4. Phase 2 Levy: unrestricted teleport movement to ANY empty square + Laser Eye (0 CD, non-turn-consuming) + Annihilation (blank description)
+  // 4. Phase 2 Levy: unrestricted teleport movement to ANY empty square OR capture ANY enemy piece on the board + Laser Eye (0 CD) + Annihilation (blank description)
   const p2Skills = getPieceSkills(levyP2!);
   assert.deepEqual(
     p2Skills.map((s) => s.id),
@@ -979,14 +982,57 @@ test('Levy Gotham Phase 1 behaves as a Pawn, fools Stockfish/AI, rejects undefen
   );
   assert.equal(SKILL_DEFINITIONS.laser_eye.cooldown, 0);
   assert.equal(SKILL_DEFINITIONS.annihilation.description, '', 'Annihilation must have blank description');
+  assert.equal(awakenedRes.levyAwakening.alreadyAwakened, false, 'Initial awakening sets alreadyAwakened=false');
 
   const p2Legal = generateLegalMoves(awakenedRes.state, true).filter((m) => m.pieceId === 'levy');
   const teleportMoves = p2Legal.filter((m) => !m.skillId);
-  // 64 squares minus 4 occupied pieces (wk, bk, levy, bp_other) = 60 empty squares!
-  assert.equal(teleportMoves.length, 60, 'Phase 2 Levy can move to every empty square on the board');
+  // 64 squares minus 2 friendly pieces (wk, levy) = 62 squares (60 empty + 2 enemy pieces: bk & bp_other)!
+  assert.equal(teleportMoves.length, 62, 'Phase 2 Levy can move to every empty square and capture every enemy piece on the board');
   assert.ok(
     teleportMoves.some((m) => m.toRow === 0 && m.toCol === 0),
-    'Phase 2 Levy can teleport across the entire board to a8'
+    'Phase 2 Levy can teleport across the entire board to empty a8'
+  );
+  const distantCapture = teleportMoves.find((m) => m.toRow === 1 && m.toCol === 0);
+  assert.ok(distantCapture, 'Phase 2 Levy can directly capture any distant enemy piece on the board');
+  const afterDistantCapture = applyMove(awakenedRes.state, distantCapture!);
+  assert.equal(getPieceAt(afterDistantCapture.state.pieces, 1, 0)?.id, 'levy');
+  assert.equal(
+    afterDistantCapture.state.pieces.some((p) => p.id === 'bp_other'),
+    false,
+    'Distant enemy piece is captured by Phase 2 Levy'
+  );
+
+  // Phase 2 Levy capturing enemy King ends the match cleanly with king_captured
+  const kingCapture = teleportMoves.find((m) => m.toRow === 0 && m.toCol === 4);
+  assert.ok(kingCapture, 'Phase 2 Levy can capture enemy King anywhere on the board');
+  const afterKingCap = applyMove(awakenedRes.state, kingCapture!);
+  assert.equal(afterKingCap.state.status, 'king_captured');
+  assert.equal(afterKingCap.state.winner, 'w');
+
+  // 5. Phase 2 Passive: ANY enemy piece attempting to capture Phase 2 Levy (even when defended!) is rejected & counter-lasered
+  const p2PassiveBoard = createGameStateFromPieces(
+    [
+      mk('wk', 'w', 'k', 7, 4),
+      mk('bk', 'b', 'k', 0, 4),
+      { ...mk('levy_p2', 'w', 'p', 4, 4, 'anime', 'levy_gotham'), awakened: true },
+      mk('wp_def', 'w', 'p', 5, 3, 'standard'), // Levy IS defended — Phase 2 passive still triggers!
+      mk('br_att', 'b', 'r', 4, 7, 'standard'), // Rook attempts to capture Phase 2 Levy
+    ],
+    'b'
+  );
+  const p2AttackMove = generateLegalMoves(p2PassiveBoard, false).find(
+    (m) => m.pieceId === 'br_att' && m.toRow === 4 && m.toCol === 4
+  )!;
+  assert.ok(p2AttackMove, 'Enemy piece can attempt to capture Phase 2 Levy');
+  const afterP2Counter = applyMove(p2PassiveBoard, p2AttackMove);
+  assert.ok(afterP2Counter.levyAwakening, 'Phase 2 Levy passive triggers counter-laser on capture attempt');
+  assert.equal(afterP2Counter.levyAwakening.alreadyAwakened, true, 'alreadyAwakened=true distinguishes Phase 2 passive from Phase 1 awakening');
+  assert.equal(afterP2Counter.levyAwakening.attackerPiece.id, 'br_att');
+  assert.equal(getPieceAt(afterP2Counter.state.pieces, 4, 4)?.id, 'levy_p2', 'Phase 2 Levy remains unharmed');
+  assert.equal(
+    afterP2Counter.state.pieces.some((p) => p.id === 'br_att'),
+    false,
+    'Attacking Rook is vaporized by Phase 2 passive counter-laser'
   );
 
   // Fire Laser Eye at Black pawn on (1, 0): vaporizes pawn, 0 CD, counts as White's move (turn passes to Black)
@@ -1044,6 +1090,32 @@ test('Levy Gotham Phase 1 behaves as a Pawn, fools Stockfish/AI, rejects undefen
   assert.equal(afterAnnihilation.state.pieces[0].id, 'levy');
   assert.equal(afterAnnihilation.state.status, 'levy_annihilation');
   assert.equal(afterAnnihilation.state.winner, 'w');
+
+  // 6. Stockfish / Variant AI is strictly BANNED from using Annihilation even when controlling Phase 2 Levy
+  const aiLevyBoard = createGameStateFromPieces(
+    [
+      mk('wk', 'w', 'k', 7, 4),
+      mk('bk', 'b', 'k', 0, 4),
+      { ...mk('b_levy', 'b', 'p', 3, 4, 'anime', 'levy_gotham'), awakened: true },
+      mk('wr', 'w', 'r', 7, 0, 'standard'),
+    ],
+    'b'
+  );
+  const aiMoveWithLevy = searchBestVariantMove(aiLevyBoard, 3200, 150);
+  assert.ok(aiMoveWithLevy.bestMove, 'AI still chooses a legal move when controlling Phase 2 Levy');
+  assert.notEqual(
+    aiMoveWithLevy.bestMove.skillId,
+    'annihilation',
+    'AI / Stockfish is banned from using Annihilation'
+  );
+
+  // 7. Phase 2 Levy captures trigger explosion VFX & SFX; Phase 1 & non-captures stay normal
+  const p2CapPlan = getAnimeMoveVfxPlan('levy_gotham', true, { awakened: true });
+  assert.equal(p2CapPlan?.vfxKind, 'levy_capture_explosion');
+  assert.equal(p2CapPlan?.audioKind, 'levy_explosion');
+  assert.equal(p2CapPlan?.screenShake, true);
+  assert.equal(getAnimeMoveVfxPlan('levy_gotham', false, { awakened: true }), null);
+  assert.equal(getAnimeMoveVfxPlan('levy_gotham', true, { awakened: false }), null);
 });
 
 

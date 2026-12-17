@@ -769,7 +769,7 @@ test('Levy Gotham cutscene clock pauses and RTDB stateSnapshot sync preserve awa
       { pieceId: 'bp', fromRow: 3, fromCol: 3, toRow: 4, toCol: 4 },
       { levyAwakening: true }
     ),
-    2100
+    2400
   );
   assert.equal(
     getActionCutsceneMs('skill', {
@@ -780,7 +780,7 @@ test('Levy Gotham cutscene clock pauses and RTDB stateSnapshot sync preserve awa
       toCol: 0,
       skillId: 'laser_eye',
     }),
-    950
+    2050
   );
   assert.equal(
     getActionCutsceneMs('skill', {
@@ -791,7 +791,7 @@ test('Levy Gotham cutscene clock pauses and RTDB stateSnapshot sync preserve awa
       toCol: 4,
       skillId: 'annihilation',
     }),
-    2800
+    7200
   );
 
   const base = createOnlineModeState('anime_chaos', 909);

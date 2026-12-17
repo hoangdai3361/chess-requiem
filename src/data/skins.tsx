@@ -195,9 +195,9 @@ export const ANIME_HERO_META: Record<
     ringColor: '#dc2626',
     bgFrom: '#451212',
     bgTo: '#991b1b',
-    movementSummary: 'Phase 1: Standard Pawn · Phase 2 (Awakened): Any empty square on the board',
+    movementSummary: 'Phase 1: Standard Pawn · Phase 2 (Awakened): Move to or capture any square on the board',
     passiveName: 'Blunder Counter-Laser',
-    passiveDesc: 'If an enemy tries to capture an undefended Phase 1 Levy, he rejects the capture, disintegrates the attacker with a counter-laser, and awakens into Phase 2.',
+    passiveDesc: 'If an enemy tries to capture Phase 1 Levy, he rejects the capture, disintegrates the attacker with a counter-laser, and awakens into Phase 2.',
   },
 };
 
@@ -823,12 +823,12 @@ export const ANIME_HERO_SPRITE_URLS: Partial<Record<AnimeHeroId, string>> = {
   sukuna: '/assets/aistudio/sukuna.png',
   saitama: '/assets/aistudio/saitama.png',
   dio: '/assets/aistudio/dio.png',
-  levy_gotham: '/assets/aistudio/levy_gotham_p1.png',
+  levy_gotham: '/assets/aistudio/phase%20%201.png',
   // jotaro: '/assets/aistudio/jotaro.png', // Uses built-in Star Platinum/Jotaro SVG until custom skin is added
   // king_crimson: '/assets/aistudio/diavolo.png', // Prototype uses built-in SVG until custom skin is added
 };
 
-const LEVY_GOTHAM_AWAKENED_SPRITE_URL = '/assets/aistudio/levy_gotham_p2.png';
+const LEVY_GOTHAM_AWAKENED_SPRITE_URL = '/assets/aistudio/phase%202.png';
 
 const AnimeHeroSprite: React.FC<{
   heroId: AnimeHeroId;

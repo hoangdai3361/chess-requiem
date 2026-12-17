@@ -4529,39 +4529,57 @@
 }
 
 @keyframes levyAttackerDisintegrate {
-  0% {
+  0%,
+  15% {
     opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1.06);
-    filter: brightness(1.1);
+    transform: translate3d(0, 0, 0) scale(1.04);
+    filter: brightness(1) saturate(1);
   }
-  12% {
+  26% {
     opacity: 1;
-    transform: translate3d(-4%, -4%, 0) scale(1.04) rotate(-4deg);
+    transform: translate3d(-2%, 1%, 0) scale(1.03);
+    filter: brightness(1.12) saturate(1.45) sepia(0.28) hue-rotate(-18deg);
   }
-  24% {
+  38% {
     opacity: 1;
-    transform: translate3d(4%, 2%, 0) scale(1.02) rotate(4deg);
-    filter: brightness(1.3) contrast(1.2);
+    transform: translate3d(2%, -1.5%, 0) scale(1.05);
+    filter: brightness(1.28) saturate(2.2) sepia(0.6) hue-rotate(-36deg);
   }
-  34% {
+  49% {
     opacity: 1;
-    transform: translate3d(-3%, 3%, 0) scale(1.05);
-    filter: brightness(2.4) saturate(2.4) sepia(0.8) hue-rotate(-40deg);
+    transform: translate3d(-2.5%, 1.5%, 0) scale(1.07);
+    filter: brightness(1.48) saturate(3.2) sepia(0.88) hue-rotate(-48deg);
   }
-  56% {
-    opacity: 0.88;
-    transform: translate3d(2%, -2%, 0) scale(0.86) rotate(8deg);
-    filter: brightness(2.8) saturate(3) sepia(1) hue-rotate(-50deg) blur(1px);
+  56.5% {
+    opacity: 1;
+    transform: translate3d(2%, -2%, 0) scale(1.1);
+    filter: brightness(1.75) saturate(4) sepia(1) hue-rotate(-52deg);
   }
-  78% {
-    opacity: 0.28;
-    transform: translate3d(0, -10%, 0) scale(0.42) rotate(-14deg);
-    filter: brightness(0.4) contrast(2) blur(3px);
-  }
+  58.5%,
   100% {
     opacity: 0;
-    transform: translate3d(0, -18%, 0) scale(0.12);
-    filter: blur(5px);
+    transform: translate3d(0, 0, 0) scale(0.35);
+    filter: brightness(2.4) saturate(4) sepia(1) hue-rotate(-52deg);
+  }
+}
+
+@keyframes levyAwakeningHeat {
+  0%,
+  15% {
+    opacity: 0;
+  }
+  30% {
+    opacity: 0.34;
+  }
+  44% {
+    opacity: 0.68;
+  }
+  56.5% {
+    opacity: 0.96;
+  }
+  58.5%,
+  100% {
+    opacity: 0;
   }
 }
 
@@ -4582,43 +4600,42 @@
 
 @keyframes levyBeamFire {
   0%,
-  22% {
+  15% {
     opacity: 0;
   }
-  26% {
+  17.5% {
     opacity: 1;
   }
-  34% {
-    opacity: 0.85;
+  56.5% {
+    opacity: 0.98;
   }
-  42% {
-    opacity: 1;
-  }
-  74% {
-    opacity: 0.94;
-  }
+  60.5%,
   100% {
     opacity: 0;
   }
 }
 
-@keyframes levyScorchBurst {
+@keyframes levyAwakeningExplosion {
   0%,
-  24% {
+  56.5% {
     opacity: 0;
-    transform: scale(0.25);
+    transform: scale(0.2);
   }
-  30% {
+  62% {
     opacity: 1;
-    transform: scale(1.22);
+    transform: scale(1.24) rotate(4deg);
   }
-  72% {
-    opacity: 0.92;
-    transform: scale(1);
+  75% {
+    opacity: 1;
+    transform: scale(1.08) rotate(-2deg);
+  }
+  89% {
+    opacity: 0.82;
+    transform: scale(1.18) rotate(2deg);
   }
   100% {
     opacity: 0;
-    transform: scale(1.12);
+    transform: scale(1.34);
   }
 }
 
@@ -4627,11 +4644,11 @@
     opacity: 0;
     transform: translate3d(0, -10px, 0) scale(0.92);
   }
-  16% {
+  14% {
     opacity: 1;
     transform: translate3d(0, 0, 0) scale(1);
   }
-  80% {
+  82% {
     opacity: 1;
     transform: translate3d(0, 0, 0) scale(1);
   }
@@ -4645,85 +4662,415 @@
   0% {
     opacity: 0;
   }
-  10% {
+  3.5% {
     opacity: 1;
   }
-  65% {
-    opacity: 0.95;
+  47.5% {
+    opacity: 0.98;
   }
+  52%,
   100% {
     opacity: 0;
   }
 }
 
-@keyframes levyAshFade {
+@keyframes levyEyeBeamEmpty {
   0% {
     opacity: 0;
-    transform: scale(0.4);
   }
-  16% {
+  6% {
     opacity: 1;
-    transform: scale(1.16);
   }
-  65% {
-    opacity: 0.85;
-    transform: scale(1);
+  88% {
+    opacity: 0.96;
   }
   100% {
     opacity: 0;
-    transform: scale(1.22);
   }
 }
 
+@keyframes levyLaserVictim {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+    filter: brightness(1) saturate(1);
+  }
+  14% {
+    opacity: 1;
+    transform: translate3d(-1.5%, 1%, 0) scale(1.02);
+    filter: brightness(1.12) saturate(1.5) sepia(0.28) hue-rotate(-18deg);
+  }
+  28% {
+    opacity: 1;
+    transform: translate3d(2%, -1.5%, 0) scale(1.04);
+    filter: brightness(1.3) saturate(2.3) sepia(0.62) hue-rotate(-36deg);
+  }
+  40% {
+    opacity: 1;
+    transform: translate3d(-2.5%, 1.5%, 0) scale(1.07);
+    filter: brightness(1.52) saturate(3.2) sepia(0.88) hue-rotate(-48deg);
+  }
+  48% {
+    opacity: 1;
+    transform: translate3d(2%, -2%, 0) scale(1.1);
+    filter: brightness(1.8) saturate(4) sepia(1) hue-rotate(-52deg);
+  }
+  50%,
+  100% {
+    opacity: 0;
+    transform: translate3d(0, 0, 0) scale(0.35);
+    filter: brightness(2.4) saturate(4) sepia(1) hue-rotate(-52deg);
+  }
+}
+
+@keyframes levyLaserHeat {
+  0% {
+    opacity: 0;
+  }
+  16% {
+    opacity: 0.34;
+  }
+  34% {
+    opacity: 0.7;
+  }
+  48% {
+    opacity: 0.96;
+  }
+  50%,
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes levyExplosionPop {
+  0%,
+  48% {
+    opacity: 0;
+    transform: scale(0.22);
+  }
+  54% {
+    opacity: 1;
+    transform: scale(1.24) rotate(4deg);
+  }
+  70% {
+    opacity: 1;
+    transform: scale(1.08) rotate(-2deg);
+  }
+  88% {
+    opacity: 0.84;
+    transform: scale(1.18) rotate(2deg);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.34);
+  }
+}
+
+/* ==========================================================================
+   Levy Gotham — Annihilation (7200ms synced to Slenderman static audio)
+   0%–3.5%   (0.00s–0.25s): eerie low onset
+   3.5%–69%  (0.25s–4.95s): escalating static hiss, micro-blackouts & apparitions
+   69.4%–73% (5.00s–5.25s): DEAD-SILENT PITCH-BLACK VOID DROP (pieces vanish)
+   73%–100%  (5.25s–7.20s): violent chopped glitch bursts & final reveal
+   ========================================================================== */
 @keyframes levyAnnihilationBlink {
   0% {
     opacity: 0;
   }
+  2% {
+    opacity: 0.72;
+  }
   4% {
-    opacity: 0.98;
-  }
-  9% {
-    opacity: 0.08;
-  }
-  14% {
-    opacity: 1;
-  }
-  20% {
-    opacity: 0.05;
-  }
-  26% {
-    opacity: 1;
-  }
-  33% {
     opacity: 0.14;
   }
-  40% {
-    opacity: 1;
+  9% {
+    opacity: 0.88;
   }
-  46% {
-    opacity: 0.06;
-  }
-  53% {
-    opacity: 1;
-  }
-  59% {
-    opacity: 0.18;
-  }
-  65%,
-  78% {
-    opacity: 1;
-  }
-  84% {
+  11% {
     opacity: 0.12;
   }
-  89% {
+  18% {
+    opacity: 0.45;
+  }
+  20% {
+    opacity: 0.95;
+  }
+  22% {
+    opacity: 0.18;
+  }
+  27.5% {
     opacity: 0.92;
   }
-  95% {
+  29% {
+    opacity: 0.22;
+  }
+  31.5% {
+    opacity: 0.98;
+  }
+  33.5% {
+    opacity: 0.16;
+  }
+  38% {
+    opacity: 0.96;
+  }
+  40% {
+    opacity: 0.28;
+  }
+  44% {
+    opacity: 0.12;
+  }
+  46.5% {
+    opacity: 0.98;
+  }
+  48.5% {
+    opacity: 0.2;
+  }
+  52% {
+    opacity: 0.96;
+  }
+  54% {
+    opacity: 0.26;
+  }
+  58.5% {
+    opacity: 0.98;
+  }
+  60.5% {
+    opacity: 0.18;
+  }
+  66.5% {
+    opacity: 0.96;
+  }
+  /* 5.00s–5.25s: Dead-silent total pitch-black void drop */
+  69.2%,
+  72.8% {
+    opacity: 1;
+  }
+  /* 5.25s: Violent chopped glitch snap back onto empty board */
+  73.1% {
     opacity: 0.08;
+  }
+  75.2% {
+    opacity: 0.98;
+  }
+  76.8% {
+    opacity: 0.12;
+  }
+  79.2% {
+    opacity: 0.94;
+  }
+  /* 5.80s–6.10s: Eerie dip glimpsing the empty board in darkness */
+  81%,
+  84.5% {
+    opacity: 0.34;
+  }
+  86.5% {
+    opacity: 0.98;
+  }
+  88.5% {
+    opacity: 0.1;
+  }
+  /* 6.50s–6.80s: Final climax static screech */
+  90.2% {
+    opacity: 0.22;
+  }
+  92.6% {
+    opacity: 0.96;
+  }
+  94.2% {
+    opacity: 0.14;
+  }
+  96.2% {
+    opacity: 0.88;
+  }
+  98.2% {
+    opacity: 0.18;
   }
   100% {
     opacity: 0;
+  }
+}
+
+@keyframes levyAnnihilationStatic {
+  0% {
+    opacity: 0;
+  }
+  3.5% {
+    opacity: 0.32;
+  }
+  12% {
+    opacity: 0.42;
+  }
+  24% {
+    opacity: 0.58;
+  }
+  32% {
+    opacity: 0.78;
+  }
+  42% {
+    opacity: 0.74;
+  }
+  52% {
+    opacity: 0.88;
+  }
+  64% {
+    opacity: 0.96;
+  }
+  68.8% {
+    opacity: 1;
+  }
+  /* Dead-silent drop at 5.00s–5.25s: static cuts dead to 0 */
+  69.3%,
+  72.8% {
+    opacity: 0;
+  }
+  /* 5.25s–5.70s: Chopped digital static bursts */
+  73.1% {
+    opacity: 1;
+  }
+  75.4% {
+    opacity: 0.16;
+  }
+  77.2% {
+    opacity: 0.96;
+  }
+  80.5% {
+    opacity: 0.24;
+  }
+  84.5% {
+    opacity: 0.46;
+  }
+  /* 6.25s–6.85s: Final screeching static climax */
+  87.5% {
+    opacity: 0.96;
+  }
+  91% {
+    opacity: 1;
+  }
+  94.8% {
+    opacity: 0.92;
+  }
+  97.8% {
+    opacity: 0.28;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes levyAnnihilationTears {
+  0%,
+  12%,
+  24%,
+  35%,
+  49%,
+  68.8%,
+  72.8%,
+  80%,
+  86%,
+  96.5%,
+  100% {
+    opacity: 0;
+    transform: translate3d(0, 0, 0) scaleY(1);
+  }
+  14% {
+    opacity: 0.42;
+    transform: translate3d(-12px, 6%, 0) scaleY(1.04);
+  }
+  28% {
+    opacity: 0.65;
+    transform: translate3d(18px, -8%, 0) scaleY(1.1);
+  }
+  31.5% {
+    opacity: 0.85;
+    transform: translate3d(-22px, 12%, 0) scaleY(0.95);
+  }
+  44.5% {
+    opacity: 0.82;
+    transform: translate3d(20px, -10%, 0) scaleY(1.14);
+  }
+  52.5% {
+    opacity: 0.9;
+    transform: translate3d(-24px, 15%, 0) scaleY(1.08);
+  }
+  63% {
+    opacity: 0.96;
+    transform: translate3d(26px, -14%, 0) scaleY(1.18);
+  }
+  73.2% {
+    opacity: 1;
+    transform: translate3d(-30px, 8%, 0) scaleY(1.22);
+  }
+  77% {
+    opacity: 0.88;
+    transform: translate3d(24px, -12%, 0) scaleY(1.1);
+  }
+  89.8% {
+    opacity: 0.98;
+    transform: translate3d(-28px, 10%, 0) scaleY(1.24);
+  }
+  93.5% {
+    opacity: 0.92;
+    transform: translate3d(22px, -8%, 0) scaleY(1.12);
+  }
+}
+
+@keyframes levyAnnihilationApparition {
+  0%,
+  27%,
+  32%,
+  43%,
+  47.5%,
+  60%,
+  67.5%,
+  89%,
+  94.2%,
+  100% {
+    opacity: 0;
+    transform: translate3d(0, 2%, 0) scale(0.94);
+  }
+  /* 2.05s–2.25s: First faint creeping glimpse of Levy staring in the static */
+  28.5% {
+    opacity: 0.24;
+    transform: translate3d(-6px, 0, 0) scale(1.02);
+  }
+  30.5% {
+    opacity: 0.36;
+    transform: translate3d(5px, -2%, 0) scale(1.06);
+  }
+  /* 3.15s–3.40s: Closer distorted apparition flash */
+  44.2% {
+    opacity: 0.44;
+    transform: translate3d(10px, -2%, 0) scale(1.14);
+  }
+  46% {
+    opacity: 0.2;
+    transform: translate3d(-12px, 1%, 0) scale(1.18);
+  }
+  /* 4.40s–4.82s: Looming close-up right before the 5.00s void silence drop */
+  61.5% {
+    opacity: 0.56;
+    transform: translate3d(-8px, -3%, 0) scale(1.22);
+  }
+  64% {
+    opacity: 0.72;
+    transform: translate3d(12px, -4%, 0) scale(1.3);
+  }
+  66% {
+    opacity: 0.34;
+    transform: translate3d(-14px, -2%, 0) scale(1.34);
+  }
+  /* 6.45s–6.75s: Final terrifying close-up screech in the climax static */
+  90.2% {
+    opacity: 0.78;
+    transform: translate3d(8px, -4%, 0) scale(1.38);
+  }
+  92.2% {
+    opacity: 0.64;
+    transform: translate3d(-14px, -5%, 0) scale(1.44);
+  }
+  93.4% {
+    opacity: 0.26;
+    transform: translate3d(6px, -3%, 0) scale(1.48);
   }
 }
 
@@ -4733,28 +5080,41 @@
     opacity: 0;
     transform: translate3d(0, 0, 0);
   }
-  10% {
-    opacity: 0.72;
-    transform: translate3d(-4px, 2px, 0);
+  5% {
+    opacity: 0.42;
+    transform: translate3d(-3px, 2px, 0);
   }
-  24% {
-    opacity: 0.35;
-    transform: translate3d(5px, -3px, 0);
+  20% {
+    opacity: 0.58;
+    transform: translate3d(5px, -2px, 0);
   }
   42% {
-    opacity: 0.85;
-    transform: translate3d(-6px, 1px, 0);
+    opacity: 0.76;
+    transform: translate3d(-6px, 3px, 0);
   }
-  60% {
+  62% {
     opacity: 0.9;
-    transform: translate3d(4px, 3px, 0);
+    transform: translate3d(6px, -3px, 0);
   }
-  76% {
-    opacity: 0.65;
-    transform: translate3d(-3px, -2px, 0);
+  69.4%,
+  72.8% {
+    opacity: 0;
+    transform: translate3d(0, 0, 0);
   }
-  90% {
-    opacity: 0.3;
+  74% {
+    opacity: 0.92;
+    transform: translate3d(-8px, 4px, 0);
+  }
+  82% {
+    opacity: 0.44;
+    transform: translate3d(3px, -1px, 0);
+  }
+  91% {
+    opacity: 0.95;
+    transform: translate3d(-7px, -3px, 0);
+  }
+  97% {
+    opacity: 0.35;
     transform: translate3d(2px, 0, 0);
   }
 }
@@ -4763,11 +5123,17 @@
   0% {
     opacity: 0;
   }
-  15% {
+  5% {
+    opacity: 0.75;
+  }
+  25% {
     opacity: 0.92;
   }
-  75% {
+  68% {
     opacity: 1;
+  }
+  94% {
+    opacity: 0.96;
   }
   100% {
     opacity: 0;
@@ -4776,7 +5142,7 @@
 
 @keyframes pieceAnnihilationDelayed {
   0%,
-  94% {
+  98% {
     opacity: 1;
   }
   100% {
@@ -4789,16 +5155,21 @@
 }
 
 .animate-levy-dark-flash {
-  animation: levyDarkFlash 2100ms ease-out forwards;
+  animation: levyDarkFlash 2400ms ease-out forwards;
 }
 
 .animate-levy-crimson-pulse {
-  animation: levyCrimsonPulse 2100ms ease-out forwards;
+  animation: levyCrimsonPulse 2400ms ease-out forwards;
 }
 
 .animate-levy-attacker-disintegrate {
-  animation: levyAttackerDisintegrate 2100ms cubic-bezier(0.2, 0.8, 0.2, 1) forwards;
+  animation: levyAttackerDisintegrate 2400ms linear forwards;
   will-change: transform, opacity, filter;
+}
+
+.animate-levy-awakening-heat {
+  animation: levyAwakeningHeat 2400ms linear forwards;
+  will-change: opacity;
 }
 
 .animate-levy-ring-expand {
@@ -4806,39 +5177,137 @@
 }
 
 .animate-levy-beam-fire {
-  animation: levyBeamFire 2100ms linear forwards;
+  animation: levyBeamFire 2400ms linear forwards;
 }
 
-.animate-levy-scorch-burst {
-  animation: levyScorchBurst 2100ms ease-out forwards;
+.animate-levy-awakening-explosion {
+  animation: levyAwakeningExplosion 2400ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
 .animate-levy-banner {
-  animation: levyBanner 2100ms ease-out forwards;
+  animation: levyBanner 2400ms ease-out forwards;
 }
 
 .animate-levy-eye-beam {
-  animation: levyEyeBeam 950ms ease-out forwards;
+  animation: levyEyeBeam 2050ms linear forwards;
 }
 
-.animate-levy-ash-fade {
-  animation: levyAshFade 950ms ease-out forwards;
+.animate-levy-eye-beam-empty {
+  animation: levyEyeBeamEmpty 1050ms linear forwards;
+}
+
+.animate-levy-laser-victim {
+  animation: levyLaserVictim 2050ms linear forwards;
+  will-change: transform, opacity, filter;
+}
+
+.animate-levy-laser-heat {
+  animation: levyLaserHeat 2050ms linear forwards;
+  will-change: opacity;
+}
+
+.animate-levy-explosion-pop {
+  animation: levyExplosionPop 2050ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
 .animate-levy-annihilation-blink {
-  animation: levyAnnihilationBlink 2650ms linear forwards;
+  animation: levyAnnihilationBlink 7200ms linear forwards;
+  will-change: opacity;
+}
+
+.animate-levy-annihilation-static {
+  animation: levyAnnihilationStatic 7200ms linear forwards;
+  will-change: opacity;
+}
+
+.animate-levy-annihilation-tears {
+  animation: levyAnnihilationTears 7200ms steps(2, end) forwards;
+  will-change: transform, opacity;
+}
+
+.animate-levy-annihilation-apparition {
+  animation: levyAnnihilationApparition 7200ms steps(2, end) forwards;
+  will-change: transform, opacity;
 }
 
 .animate-levy-annihilation-glitch {
-  animation: levyAnnihilationGlitch 2650ms steps(2, end) forwards;
+  animation: levyAnnihilationGlitch 7200ms steps(2, end) forwards;
+  will-change: transform, opacity;
 }
 
 .animate-levy-annihilation-vignette-pulse {
-  animation: levyAnnihilationVignettePulse 2650ms ease-out forwards;
+  animation: levyAnnihilationVignettePulse 7200ms ease-out forwards;
+  will-change: opacity;
 }
 
 .piece-annihilation-delayed {
-  animation: pieceAnnihilationDelayed 1750ms linear forwards;
+  animation: pieceAnnihilationDelayed 5150ms linear forwards;
+}
+
+@keyframes levyCoachBubble {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -10px, 0) scale(0.92);
+  }
+  7% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  88% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, -6px, 0) scale(0.97);
+  }
+}
+
+.animate-levy-coach-bubble {
+  animation: levyCoachBubble 3600ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* ============================================================================
+   Levy Gotham Phase 2 — Pitch-Black Board & Capture Explosion Animation
+   ============================================================================ */
+@keyframes levyP2BlackoutIn {
+  0% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes levyCaptureExplosion {
+  0% {
+    opacity: 0;
+    transform: scale(0.35);
+    filter: brightness(1.65);
+  }
+  14% {
+    opacity: 1;
+    transform: scale(1.24);
+    filter: brightness(1.3);
+  }
+  38% {
+    opacity: 1;
+    transform: scale(1.34);
+    filter: brightness(1.05);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.62);
+    filter: brightness(0.75);
+  }
+}
+
+.animate-levy-p2-blackout-in {
+  animation: levyP2BlackoutIn 450ms ease-out forwards;
+}
+
+.animate-levy-capture-explosion {
+  animation: levyCaptureExplosion 1050ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
 @media (prefers-reduced-motion: reduce) {

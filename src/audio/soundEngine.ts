@@ -57,6 +57,18 @@ const SAITAMA_BLOCK_SFX_URL =
 const GOJO_BLOCK_SFX_URL =
   '/assets/aistudio/gojo_block_sfx_f788d7d0.mp4';
 
+const LEVY_LASER_SFX_URL =
+  '/assets/aistudio/laser_60376f98.mp4';
+
+const LEVY_EXPLOSION_SFX_URL =
+  '/assets/aistudio/explosion_d89e04f4.mp4';
+
+const LEVY_SELECTED_SFX_URL =
+  '/assets/aistudio/selected_voice_1a7e69e8.mp4';
+
+const LEVY_ANNIHILATION_SFX_URL =
+  '/assets/aistudio/YTSave.to_YouTube_Media_L43E_krqwNQ_slenderman-sound-effect_006_144p_8832539a.mp4';
+
 type CustomSfxKey =
   | 'za_warudo'
   | 'dio_timeskip'
@@ -76,7 +88,11 @@ type CustomSfxKey =
   | 'sukuna_capture'
   | 'malevolent_shrine'
   | 'malevolent_shrine_loop'
-  | 'serious_table_flip';
+  | 'serious_table_flip'
+  | 'levy_laser'
+  | 'levy_explosion'
+  | 'levy_selected'
+  | 'levy_annihilation';
 
 interface CustomSfxEntry {
   url: string;
@@ -113,6 +129,10 @@ const CUSTOM_SFX_SPECS: Record<CustomSfxKey, { url: string; volume: number }> = 
   malevolent_shrine: { url: MALEVOLENT_SHRINE_SFX_URL, volume: 0.98 },
   malevolent_shrine_loop: { url: MALEVOLENT_SHRINE_LOOP_SFX_URL, volume: 0.28 },
   serious_table_flip: { url: TABLE_FLIP_SFX_URL, volume: 0.98 },
+  levy_laser: { url: LEVY_LASER_SFX_URL, volume: 0.96 },
+  levy_explosion: { url: LEVY_EXPLOSION_SFX_URL, volume: 0.98 },
+  levy_selected: { url: LEVY_SELECTED_SFX_URL, volume: 0.98 },
+  levy_annihilation: { url: LEVY_ANNIHILATION_SFX_URL, volume: 0.98 },
 };
 
 class SoundEngine {
@@ -144,6 +164,10 @@ class SoundEngine {
       malevolent_shrine: this.createCustomEntry(CUSTOM_SFX_SPECS.malevolent_shrine),
       malevolent_shrine_loop: this.createCustomEntry(CUSTOM_SFX_SPECS.malevolent_shrine_loop),
       serious_table_flip: this.createCustomEntry(CUSTOM_SFX_SPECS.serious_table_flip),
+      levy_laser: this.createCustomEntry(CUSTOM_SFX_SPECS.levy_laser),
+      levy_explosion: this.createCustomEntry(CUSTOM_SFX_SPECS.levy_explosion),
+      levy_selected: this.createCustomEntry(CUSTOM_SFX_SPECS.levy_selected),
+      levy_annihilation: this.createCustomEntry(CUSTOM_SFX_SPECS.levy_annihilation),
     };
 
     if (typeof window !== 'undefined') {
@@ -1432,6 +1456,16 @@ class SoundEngine {
       return;
     }
 
+    if (skillId === 'laser_eye') {
+      this.playLevyLaser();
+      return;
+    }
+
+    if (skillId === 'annihilation') {
+      this.playLevyAnnihilation();
+      return;
+    }
+
     this.withCtx((ctx) => {
       const now = ctx.currentTime;
 
@@ -1553,71 +1587,6 @@ class SoundEngine {
           break;
         }
 
-        case 'laser_eye': {
-          // Crisp twin high-energy crimson laser zap + scorch crackle
-          const beamA = ctx.createOscillator();
-          const ga = ctx.createGain();
-          beamA.type = 'sawtooth';
-          beamA.frequency.setValueAtTime(1920, now);
-          beamA.frequency.exponentialRampToValueAtTime(240, now + 0.32);
-          ga.gain.setValueAtTime(0.01, now);
-          ga.gain.linearRampToValueAtTime(0.22, now + 0.015);
-          ga.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
-          beamA.connect(ga).connect(ctx.destination);
-          beamA.start(now);
-          beamA.stop(now + 0.38);
-
-          const beamB = ctx.createOscillator();
-          const gb = ctx.createGain();
-          beamB.type = 'square';
-          beamB.frequency.setValueAtTime(980, now);
-          beamB.frequency.exponentialRampToValueAtTime(140, now + 0.34);
-          gb.gain.setValueAtTime(0.01, now);
-          gb.gain.linearRampToValueAtTime(0.14, now + 0.02);
-          gb.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
-          beamB.connect(gb).connect(ctx.destination);
-          beamB.start(now);
-          beamB.stop(now + 0.4);
-
-          this.playNoiseBurstOnCtx(ctx, 0.24, 2400, 0.2, 0.04);
-          break;
-        }
-
-        case 'annihilation': {
-          // Eerie sub-bass void drone + rapid static/glitch strobes + ominous drop
-          const drone = ctx.createOscillator();
-          const dg = ctx.createGain();
-          drone.type = 'sawtooth';
-          drone.frequency.setValueAtTime(78, now);
-          drone.frequency.exponentialRampToValueAtTime(24, now + 2.35);
-          dg.gain.setValueAtTime(0.01, now);
-          dg.gain.linearRampToValueAtTime(0.28, now + 0.14);
-          dg.gain.linearRampToValueAtTime(0.22, now + 1.85);
-          dg.gain.exponentialRampToValueAtTime(0.001, now + 2.55);
-          drone.connect(dg).connect(ctx.destination);
-          drone.start(now);
-          drone.stop(now + 2.6);
-
-          // Unsettling tritone whine
-          const eerie = ctx.createOscillator();
-          const eg = ctx.createGain();
-          eerie.type = 'sine';
-          eerie.frequency.setValueAtTime(146.83, now + 0.05);
-          eerie.frequency.linearRampToValueAtTime(103.83, now + 2.2);
-          eg.gain.setValueAtTime(0.001, now + 0.05);
-          eg.gain.linearRampToValueAtTime(0.14, now + 0.45);
-          eg.gain.exponentialRampToValueAtTime(0.001, now + 2.45);
-          eerie.connect(eg).connect(ctx.destination);
-          eerie.start(now + 0.05);
-          eerie.stop(now + 2.5);
-
-          // Rapid CRT static/blackout crackle bursts synced to screen strobes
-          [0.06, 0.28, 0.56, 0.88, 1.18, 1.48, 1.72, 2.08].forEach((offset, idx) => {
-            this.playNoiseBurstOnCtx(ctx, 0.11, 1400 + (idx % 3) * 700, 0.22, offset);
-          });
-          break;
-        }
-
         case 'return_to_zero': {
           // Reverse-feel golden harmonic sweep
           [261.63, 329.63, 392, 523.25, 659.25].reverse().forEach((freq, idx) => {
@@ -1655,61 +1624,45 @@ class SoundEngine {
     });
   }
 
-  public playLevyAwakening() {
+  private playLevyExplosionSynthFallback() {
     this.withCtx((ctx) => {
       const now = ctx.currentTime;
-
-      // Stage 1 (0.0s - 0.52s): Ominous blackout bass drop & uncanny rising stare whine
-      const drop = ctx.createOscillator();
-      const dg = ctx.createGain();
-      drop.type = 'sawtooth';
-      drop.frequency.setValueAtTime(140, now);
-      drop.frequency.exponentialRampToValueAtTime(32, now + 0.48);
-      dg.gain.setValueAtTime(0.01, now);
-      dg.gain.linearRampToValueAtTime(0.26, now + 0.04);
-      dg.gain.exponentialRampToValueAtTime(0.001, now + 0.52);
-      drop.connect(dg).connect(ctx.destination);
-      drop.start(now);
-      drop.stop(now + 0.55);
-
-      const charge = ctx.createOscillator();
-      const cg = ctx.createGain();
-      charge.type = 'triangle';
-      charge.frequency.setValueAtTime(220, now + 0.08);
-      charge.frequency.exponentialRampToValueAtTime(1320, now + 0.5);
-      cg.gain.setValueAtTime(0.005, now + 0.08);
-      cg.gain.linearRampToValueAtTime(0.18, now + 0.48);
-      cg.gain.exponentialRampToValueAtTime(0.001, now + 0.55);
-      charge.connect(cg).connect(ctx.destination);
-      charge.start(now + 0.08);
-      charge.stop(now + 0.58);
-
-      // Stage 2 (0.50s - 1.65s): Searing high-intensity twin red counter-laser & disintegration
-      const laser = ctx.createOscillator();
-      const lg = ctx.createGain();
-      laser.type = 'sawtooth';
-      laser.frequency.setValueAtTime(1650, now + 0.5);
-      laser.frequency.exponentialRampToValueAtTime(185, now + 1.48);
-      lg.gain.setValueAtTime(0.01, now + 0.5);
-      lg.gain.linearRampToValueAtTime(0.28, now + 0.54);
-      lg.gain.exponentialRampToValueAtTime(0.001, now + 1.58);
-      laser.connect(lg).connect(ctx.destination);
-      laser.start(now + 0.5);
-      laser.stop(now + 1.62);
-
-      const sub = ctx.createOscillator();
-      const sg = ctx.createGain();
-      sub.type = 'sine';
-      sub.frequency.setValueAtTime(120, now + 0.52);
-      sub.frequency.exponentialRampToValueAtTime(28, now + 1.4);
-      sg.gain.setValueAtTime(0.32, now + 0.52);
-      sg.gain.exponentialRampToValueAtTime(0.001, now + 1.48);
-      sub.connect(sg).connect(ctx.destination);
-      sub.start(now + 0.52);
-      sub.stop(now + 1.52);
-
-      this.playNoiseBurstOnCtx(ctx, 0.58, 1950, 0.24, 0.52);
+      const boom = ctx.createOscillator();
+      const bg = ctx.createGain();
+      boom.type = 'sine';
+      boom.frequency.setValueAtTime(135, now);
+      boom.frequency.exponentialRampToValueAtTime(26, now + 0.45);
+      bg.gain.setValueAtTime(0.36, now);
+      bg.gain.exponentialRampToValueAtTime(0.001, now + 0.48);
+      boom.connect(bg).connect(ctx.destination);
+      boom.start(now);
+      boom.stop(now + 0.5);
+      this.playNoiseBurstOnCtx(ctx, 0.42, 900, 0.3, 0);
     });
+  }
+
+  public playLevyLaser() {
+    this.playCustomSfx('levy_laser', () => {});
+  }
+
+  public playLevyExplosion() {
+    this.playCustomSfx('levy_explosion', () => this.playLevyExplosionSynthFallback());
+  }
+
+  public playLevySelected() {
+    this.playCustomSfx('levy_selected', () => {});
+  }
+
+  public playLevyAnnihilation() {
+    this.playCustomSfx('levy_annihilation', () => {});
+  }
+
+  public playLevyAwakening() {
+    // Plays only the user's custom Laser SFX and Explosion SFX (zero old synth laser)
+    if (typeof window !== 'undefined') {
+      window.setTimeout(() => this.playLevyLaser(), 380);
+      window.setTimeout(() => this.playLevyExplosion(), 1380);
+    }
   }
 
   private playSlashOnCtx(ctx: AudioContext, delaySec: number) {
